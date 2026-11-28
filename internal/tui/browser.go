@@ -115,9 +115,17 @@ func (c client) reportScreen(reviewID string, screen daemon.Screen) {
 }
 
 // reportCursor tells dbn where the cursor is on a review, for the review's page
-// to follow. Like an intent, a failure is left for the next poll to surface.
-func (c client) reportCursor(reviewID string, at daemon.CursorWire) {
-	c.on(reviewID).report("/cursor", at)
+// and every other window to follow, answering how many moves the review has
+// had (daemon.MovesWire). Like an intent, a failure is left for the next poll
+// to surface, and answers none.
+func (c client) reportCursor(reviewID string, at daemon.ReviewCursorWire) int {
+	return c.on(reviewID).reportMove("/cursor", at)
+}
+
+// reportReading tells dbn the reading aids the window shows on a review, for
+// every other window to follow, answering as reportCursor does.
+func (c client) reportReading(reviewID string, reading daemon.ReadingWire) int {
+	return c.on(reviewID).reportMove("/reading", reading)
 }
 
 // report posts a report about the page to dbn, fire and forget.
@@ -128,6 +136,22 @@ func (c client) report(path string, report any) {
 		return
 	}
 	response.Body.Close()
+}
+
+// reportMove posts a report of the review's cursor or reading aids, and reads
+// how many moves the review has had, or 0 when dbn did not say.
+func (c client) reportMove(path string, report any) int {
+	body, _ := json.Marshal(report)
+	response, err := http.Post(c.url(path), "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	defer response.Body.Close()
+	var moves daemon.MovesWire
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&moves) != nil {
+		return 0
+	}
+	return moves.Moves
 }
 
 // pageKey is the keybar entry for opening the page, itself a link to it, or
@@ -148,61 +172,4 @@ func (m model) pageLine() string {
 		return ""
 	}
 	return labelSt.Render("In your browser") + "\n  " + hyperlink(url, url) + dimSt.Render("  (p opens it)") + "\n\n"
-}
-
-// cursorPlace is where the cursor is, as the page finds it, in the review it
-// is on.
-type cursorPlace struct {
-	review string
-	cursor daemon.CursorWire
-}
-
-// cursorAt is where the cursor is, or false off a Step. The page draws each
-// Document rendered, so in a Document the cursor is its block, even where the
-// pane shows the Document as source; in code, and on a line of a Document's
-// code block, it is the line. A code block's fence, which the page does not
-// draw, is the block. Anywhere the page does not draw, an Acknowledgement, is
-// in no Excerpt.
-func (m model) cursorAt() (cursorPlace, bool) {
-	if !m.inStep() || len(m.cursor.Rows()) == 0 {
-		return cursorPlace{}, false
-	}
-	line := m.cursor.Current()
-	at := daemon.CursorWire{Step: m.view.Position, Excerpt: -1}
-	switch {
-	case line.Ack >= 0 || line.Excerpt < 0:
-	case line.CodeLine && !fence.MatchString(line.Text):
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
-	case line.Block > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.Block
-	case m.cursor.Source() && line.InBlock > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.InBlock
-	default:
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
-	}
-	return cursorPlace{review: m.client.review, cursor: at}, true
-}
-
-// reportCursorMove tells dbn where the cursor is, for the review's page to
-// follow, when it is somewhere other than before.
-func (m model) reportCursorMove(before cursorPlace) {
-	if m.cursorReport == nil {
-		return
-	}
-	at, ok := m.cursorAt()
-	if !ok || at == before {
-		return
-	}
-	m.cursorReport(at.review, at.cursor)
-}
-
-// reportCursor tells dbn where the cursor is, for the review's page to follow,
-// wherever it was before.
-func (m model) reportCursor() {
-	if m.cursorReport == nil {
-		return
-	}
-	if at, ok := m.cursorAt(); ok {
-		m.cursorReport(at.review, at.cursor)
-	}
 }

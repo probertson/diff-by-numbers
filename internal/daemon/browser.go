@@ -28,12 +28,15 @@ import (
 //   - /reviews/{review}/page/image/{file}?repository={root}  an image a
 //     Document refers to (browserimage.go)
 //
-// and two the TUI posts to, neither changing anything of the review, which
-// tell dbn what it does not hold itself (pagePlaces):
+// and three a TUI posts to, none changing anything of the review itself, which
+// tell dbn where the Reviewer is beside the stop the review holds (pagePlaces):
 //   - /reviews/{review}/screen, its report of a screen dbn holds no stop
 //     for, which the page then names;
 //   - /reviews/{review}/cursor, its report of where its cursor is each time
-//     it moves, which the page brightens (#187).
+//     it moves, which the page brightens (#187) and every other window
+//     follows (heldcursor.go);
+//   - /reviews/{review}/reading, its report of the reading aids that change
+//     where the cursor can stop, which every other window follows.
 
 // PagePath is where a review's page is served, under the daemon's base URL. The
 // TUI opens and shows it; the daemon serves it.
@@ -205,17 +208,21 @@ func placeOfLine(step, excerpt int, side string, line int) string {
 	return fmt.Sprintf("%d.%d.%s%d", step, excerpt, side, line)
 }
 
-// pagePlaces holds what the TUI reports of where the Reviewer is that dbn does
-// not hold itself, for each review: the screen it shows, and where its cursor
-// is. A review never reported is on ScreenReview with no cursor.
+// pagePlaces holds what windows report of where the Reviewer is, beside the
+// stop the review itself holds, for each review: the screen a TUI shows, the
+// review's cursor and its reading aids. A review never reported is on
+// ScreenReview with no cursor and no reading aids.
 type pagePlaces struct {
 	mu sync.Mutex
 	of map[string]pagePlace
 }
 
 type pagePlace struct {
-	screen Screen
-	cursor *CursorWire
+	screen  Screen
+	cursor  *ReviewCursorWire
+	reading *ReadingWire
+	// moves counts the changes to the cursor and the reading aids.
+	moves int
 }
 
 func (p *pagePlaces) get(reviewID string) pagePlace {
@@ -240,6 +247,18 @@ func (p *pagePlaces) update(reviewID string, change func(*pagePlace)) {
 	}
 	change(&place)
 	p.of[reviewID] = place
+}
+
+// move changes the review's cursor or reading aids, and answers how many such
+// changes it has had.
+func (p *pagePlaces) move(reviewID string, change func(*pagePlace)) int {
+	moves := 0
+	p.update(reviewID, func(place *pagePlace) {
+		change(place)
+		place.moves++
+		moves = place.moves
+	})
+	return moves
 }
 
 // forget lets go of what is held for a review dbn has let go of.
@@ -276,18 +295,6 @@ func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r 
 	fmt.Fprintln(w, "ok")
 }
 
-// reportCursor takes a TUI's report of where its cursor is on a review, and
-// tells the review's pages where it moved to.
-func (d *Daemon) reportCursor(session *review.Session, w http.ResponseWriter, r *http.Request) {
-	var report CursorWire
-	if !readReport(w, r, "cursor", &report) {
-		return
-	}
-	d.places.update(session.ReviewID(), func(place *pagePlace) { place.cursor = &report })
-	d.pages.publish(session.ReviewID(), cursorEvent(report))
-	fmt.Fprintln(w, "ok")
-}
-
 // browserRoutes adds the Browser Renderer's routes to the daemon's mux.
 func (d *Daemon) browserRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /reviews/{review}/page", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
@@ -300,6 +307,7 @@ func (d *Daemon) browserRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /reviews/{review}/page/image/{file...}", d.onReview(d.serveImage))
 	mux.HandleFunc("POST /reviews/{review}/screen", d.onReview(d.reportScreen))
 	mux.HandleFunc("POST /reviews/{review}/cursor", d.onReview(d.reportCursor))
+	mux.HandleFunc("POST /reviews/{review}/reading", d.onReview(d.reportReading))
 	d.diagramRoutes(mux)
 }
 
@@ -316,7 +324,11 @@ func (d *Daemon) pageOf(session *review.Session) pageData {
 		return nil
 	})
 	place := d.places.get(session.ReviewID())
-	return newPageData(label, view, pageContext{images: images, screen: place.screen, cursor: place.cursor})
+	ctx := pageContext{images: images, screen: place.screen}
+	if place.cursor != nil {
+		ctx.cursor = &place.cursor.CursorWire
+	}
+	return newPageData(label, view, ctx)
 }
 
 // pagePolicy is the Content-Security-Policy the page is served with: nothing

@@ -468,6 +468,14 @@ func (c *Cursor) ToggleSelect() {
 // Selecting reports whether a selection is alive: an anchor has been dropped.
 func (c Cursor) Selecting() bool { return c.sel >= 0 }
 
+// Anchor is the row the selection began at, while one is alive.
+func (c Cursor) Anchor() (Row, bool) {
+	if c.sel < 0 {
+		return Row{}, false
+	}
+	return c.rows[c.sel], true
+}
+
 // ClearSelection takes back the selection's anchor, if any.
 func (c *Cursor) ClearSelection() { c.sel = -1 }
 

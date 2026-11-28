@@ -94,6 +94,7 @@ func start(opts Options) (model, error) {
 	starting.openURL = openInBrowser
 	starting.screenReport = starting.client.reportScreen
 	starting.cursorReport = starting.client.reportCursor
+	starting.readingReport = starting.client.reportReading
 	if opts.ConfigWarning != "" {
 		starting.configNotice = "config: " + opts.ConfigWarning
 	}
@@ -365,8 +366,9 @@ type model struct {
 	// Reviewer handed off from.
 	handOffReturn mode
 	// expanded holds the code of each of this Step's Acknowledgements the Reviewer
-	// has expanded, by index. Expansion is viewing, not review state, so it lives
-	// here rather than in the daemon.
+	// has expanded, by index. Which are expanded is the review's, as it changes
+	// where the cursor can stop, so the window reports it and follows another
+	// window's (following.go); the code fetched is this window's own.
 	expanded map[int][]daemon.ExcerptWire
 	// leftSteps is how the Reviewer left each Step of the Round on screen,
 	// by position, so returning to one finds it as it was. It is forgotten when a
@@ -379,9 +381,9 @@ type model struct {
 	// again on the next launch.
 	wrapAll bool
 	// showSource shows every Document as its source lines rather than
-	// formatted. Like wrapAll it is only how the Step is drawn, so it belongs to
-	// the TUI, holds for the whole review, and starts off again on the next
-	// launch.
+	// formatted. Unlike wrapAll it changes where the cursor can stop, so it is
+	// the review's: the window reports it and follows another window's. It
+	// holds for the whole review, and starts off again on the next launch.
 	showSource bool
 	// openURL opens the review's page in the Reviewer's browser: the system's
 	// opener when the TUI runs, a stand-in in a test. Nil opens nothing, and p
@@ -392,9 +394,17 @@ type model struct {
 	// runs, a stand-in in a test. Nil reports nothing.
 	screenReport func(reviewID string, screen daemon.Screen)
 	// cursorReport tells dbn where the cursor is on a review, each time it
-	// moves, for the review's page to follow: the daemon when the TUI runs, a
-	// stand-in in a test. Nil reports nothing.
-	cursorReport func(reviewID string, at daemon.CursorWire)
+	// moves, for the review's page and every other window to follow, and
+	// answers how many moves the review has had (daemon.MovesWire): the daemon
+	// when the TUI runs, a stand-in in a test. Nil reports nothing.
+	cursorReport func(reviewID string, at daemon.ReviewCursorWire) int
+	// readingReport tells dbn the reading aids the window shows on a review,
+	// each time they change, as cursorReport tells it the cursor.
+	readingReport func(reviewID string, reading daemon.ReadingWire) int
+	// moves is how many moves of the review's cursor and reading aids this
+	// window has heard of, its own or in a view, so a view with no more is not
+	// followed (follow).
+	moves int
 	// pageNotice says where the page p opened is. It takes the status line until
 	// the next keypress.
 	pageNotice string
@@ -768,6 +778,7 @@ func (m model) toInbox() model {
 	m.client = m.client.on("")
 	m.view = nil
 	m.leftSteps = nil
+	m.moves = 0
 	m.expanded = nil
 	m.replacedNotice = ""
 	m.confirmingQuit = false
@@ -867,6 +878,7 @@ func (m model) open(reviewID string) (tea.Model, tea.Cmd) {
 	m.mode = modeReview
 	m.view = nil
 	m.leftSteps = nil
+	m.moves = 0
 	if m.ready {
 		m.viewport.SetContent(m.content())
 		m.viewport.GotoTop()
@@ -901,29 +913,33 @@ func (m model) refresh() tea.Cmd {
 	}
 }
 
-// Update handles a message, then tells dbn what the review's page follows
-// that dbn does not hold, wherever in update the change was made: the screen
-// the window shows, if it changed to or from one dbn holds no stop for, and
-// where the cursor is, if it moved. Keys move the cursor, and so do a new Step
-// arriving, a Document switching view and an Acknowledgement expanding.
+// Update handles a message, then tells dbn what the review's page and every
+// other window follow beside the stop, wherever in update the change was
+// made: the screen the window shows, if it changed to or from one dbn holds no
+// stop for; the reading aids, if they changed; and where the cursor is, if it
+// moved. Keys move the cursor, and so do a new Step arriving, a Document
+// switching view and an Acknowledgement expanding.
 //
 // Every window open on a review follows its moves, so only the window that
 // made one says where its cursor landed: a poll catching this window up to a
 // move made in another says nothing, and a refresh this window asked for says
 // where the cursor is even if it has not moved since, as a poll may have
-// brought the move first. The page then follows the window in use.
+// brought the move first. The page and every other window then follow the
+// window in use.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before, _ := m.cursorAt()
+	reading, _ := m.readingAt()
 	next, cmd := m.update(msg)
 	if after, ok := next.(model); ok {
 		after.reportScreenChange(m)
 		switch refresh, isRefresh := msg.(refreshMsg); {
 		case isRefresh && refresh.polled:
 		case isRefresh:
-			after.reportCursor()
+			after = after.reportReading(nil).reportCursor(nil)
 		default:
-			after.reportCursorMove(before)
+			after = after.reportReading(&reading).reportCursor(&before)
 		}
+		next = after
 	}
 	return next, cmd
 }
@@ -1041,6 +1057,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				msg.view.Posting != m.view.Posting || msg.view.ReviewID != m.view.ReviewID) {
 				newRound = true
 			}
+			// A restarted daemon counts the review's moves from the start again.
+			if m.view != nil && msg.view.ReviewID != m.view.ReviewID {
+				m.moves = 0
+			}
 			if positionChanged && !newRound {
 				m.leaveStep()
 			}
@@ -1087,6 +1107,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor.Restore(spot)
 			}
 		}
+		m.follow()
 		if m.view != nil && (m.view.Finished || m.view.Concluded) {
 			// The review is done — finished, or concluded outright (an explicit
 			// conclude sets Concluded without Finished). Possibly elsewhere (another

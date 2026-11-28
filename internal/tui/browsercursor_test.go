@@ -37,9 +37,10 @@ func followedModel(t *testing.T, step *daemon.StepWire) (model, *cursorReports) 
 		mode:       modeReview,
 		view:       &daemon.ViewWire{Posted: true, ReviewID: "a1", Position: 1, StepCount: 1, Step: step},
 		width:      100, height: 40, ready: true,
-		cursorReport: func(reviewID string, at daemon.CursorWire) {
+		cursorReport: func(reviewID string, at daemon.ReviewCursorWire) int {
 			reports.reviews = append(reports.reviews, reviewID)
-			reports.sent = append(reports.sent, at)
+			reports.sent = append(reports.sent, at.CursorWire)
+			return 0
 		},
 	}
 	m.syncCursor()

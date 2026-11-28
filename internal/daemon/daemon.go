@@ -69,9 +69,11 @@ type Daemon struct {
 	// pages are the Browser Renderer pages open on each review, following its
 	// change stream.
 	pages pageFeed
-	// places are what TUIs report of where the Reviewer is on each review that
-	// dbn does not hold itself: the screen shown, which the page names where
-	// dbn holds no stop for it, and the cursor, which it brightens (#187).
+	// places are what windows report of where the Reviewer is on each review,
+	// beside the stop the review holds: the screen shown, which the page names
+	// where dbn holds no stop for it; the review's cursor, which the page
+	// brightens (#187) and every window follows; and its reading aids, which
+	// every window follows too.
 	places pagePlaces
 }
 
@@ -569,6 +571,7 @@ func (d *Daemon) Handler() http.Handler {
 			view.AgentTold = view.Finished && d.agentTold(session.ReviewID())
 			return nil
 		})
+		d.putHeld(&view, session.ReviewID())
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(view); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
