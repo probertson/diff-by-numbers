@@ -348,7 +348,12 @@ func (r anchorRequest) target() review.AnchorTarget {
 // Handler is the daemon's HTTP surface: MCP at /mcp, plus the Reviewer's own
 // endpoints. Exported so it can be exercised over a real connection.
 func (d *Daemon) Handler() http.Handler {
-	mux := http.NewServeMux()
+	return d.withActivity(guard(d.routes()))
+}
+
+// routes are the daemon's routes, each added to the mux it returns.
+func (d *Daemon) routes() *routes {
+	mux := newRoutes()
 	// The SDK applies no cross-origin protection when this is nil, and dbn is
 	// about to be a surface that renders source code.
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
@@ -635,7 +640,7 @@ func (d *Daemon) Handler() http.Handler {
 	}))
 
 	d.browserRoutes(mux)
-	return d.withActivity(mux)
+	return mux
 }
 
 // activeReview reports whether a review is still live: one the Reviewer is in

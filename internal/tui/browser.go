@@ -15,11 +15,6 @@ import (
 // the Step the Reviewer is on here. The TUI only opens it and says where it is;
 // the page follows the review by itself.
 
-// pageKeyLabel is the keybar entry for opening the page. It names an action,
-// so it cannot be read as a third view beside "show source" and "show
-// formatted".
-const pageKeyLabel = "p open in browser"
-
 // openInBrowser opens a URL in the Reviewer's default browser with the
 // system's own opener. It returns once the opener has started, without waiting
 // on the browser.
@@ -152,16 +147,6 @@ func (c client) reportMove(path string, report any) int {
 		return 0
 	}
 	return moves.Moves
-}
-
-// pageKey is the keybar entry for opening the page, itself a link to it, or
-// nothing at the Inbox.
-func (m model) pageKey() []string {
-	url, ok := m.pageURL()
-	if !ok {
-		return nil
-	}
-	return []string{hyperlink(url, pageKeyLabel)}
 }
 
 // pageLine is the Overview's line naming the page: its URL as text a terminal
