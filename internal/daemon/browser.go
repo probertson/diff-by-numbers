@@ -289,7 +289,7 @@ func (d *Daemon) reportCursor(session *review.Session, w http.ResponseWriter, r 
 }
 
 // browserRoutes adds the Browser Renderer's routes to the daemon's mux.
-func (d *Daemon) browserRoutes(mux *http.ServeMux) {
+func (d *Daemon) browserRoutes(mux *routes) {
 	mux.HandleFunc("GET /reviews/{review}/page", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
 		d.servePage(w, "page", d.pageOf(session))
 	}))
