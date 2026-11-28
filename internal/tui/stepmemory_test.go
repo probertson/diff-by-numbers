@@ -40,7 +40,7 @@ func TestReturningToAStepPutsTheCursorWhereItWasLeft(t *testing.T) {
 
 	m = walkAwayAndBack(m, step)
 
-	if got := m.cursor.lines[m.cursor.cursor].number; got != 26 {
+	if got := m.cursor.Current().Number; got != 26 {
 		t.Errorf("expected the cursor back on line 26, got line %d", got)
 	}
 }
@@ -50,8 +50,8 @@ func TestAStepIsFreshTheFirstTimeItIsVisited(t *testing.T) {
 
 	m = arrive(m, 1, 2, tallStep())
 
-	if m.cursor.cursor != 0 {
-		t.Errorf("expected a first visit to start at the top, got index %d", m.cursor.cursor)
+	if m.cursor.At() != 0 {
+		t.Errorf("expected a first visit to start at the top, got index %d", m.cursor.At())
 	}
 }
 
@@ -62,11 +62,11 @@ func TestReturningToAStepKeepsItsAcknowledgementsExpanded(t *testing.T) {
 
 	m = walkAwayAndBack(m, step)
 
-	if !m.cursor.isExpanded(0) {
+	if !m.cursor.IsExpanded(0) {
 		t.Fatal("expected the Acknowledgement still expanded")
 	}
-	line := m.cursor.lines[m.cursor.cursor]
-	if line.ack != 0 || line.side != "new" || line.number != 2 {
+	line := m.cursor.Current()
+	if line.Ack != 0 || line.Side != "new" || line.Number != 2 {
 		t.Errorf("expected the cursor back inside the expansion, got %+v", line)
 	}
 }
@@ -77,7 +77,7 @@ func TestLeavingAStepDropsASelection(t *testing.T) {
 
 	m = walkAwayAndBack(m, step)
 
-	if m.cursor.sel >= 0 {
+	if m.cursor.Selecting() {
 		t.Error("expected a selection not to survive leaving the Step")
 	}
 }
@@ -89,8 +89,8 @@ func TestANewRoundForgetsHowStepsWereLeft(t *testing.T) {
 
 	m = arrive(m, 2, 1, step) // a Revision Round, back on Step 1
 
-	if m.cursor.isExpanded(0) || m.cursor.cursor != 0 {
-		t.Errorf("expected Step 1 fresh in the new Round, got cursor %d, expanded %v", m.cursor.cursor, m.cursor.isExpanded(0))
+	if m.cursor.IsExpanded(0) || m.cursor.At() != 0 {
+		t.Errorf("expected Step 1 fresh in the new Round, got cursor %d, expanded %v", m.cursor.At(), m.cursor.IsExpanded(0))
 	}
 }
 
@@ -104,7 +104,7 @@ func TestARestartedDaemonsRoundForgetsHowStepsWereLeft(t *testing.T) {
 
 	after, _ := m.Update(refreshMsg{view: view})
 
-	if after.(model).cursor.isExpanded(0) {
+	if after.(model).cursor.IsExpanded(0) {
 		t.Error("expected Step 1 fresh under the restarted daemon's review")
 	}
 }
@@ -115,7 +115,7 @@ func TestResizingKeepsTheCursorWhereItIs(t *testing.T) {
 
 	after, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	if got := after.(model).cursor.cursor; got != 2 {
+	if got := after.(model).cursor.At(); got != 2 {
 		t.Errorf("expected a resize to leave the cursor on index 2, got %d", got)
 	}
 }

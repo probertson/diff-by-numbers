@@ -616,7 +616,7 @@ func (d *drawnSafely) renderFencedCode(w util.BufWriter, source []byte, node ast
 // with the block's attributes on its pre, which goldmark leaves off: without
 // them the page finds no element at the block the TUI's cursor is on. Each of
 // its lines is drawn at its own place, as the TUI's cursor goes through the
-// block a line at a time (codeLine), the cursor's marked as its.
+// block a line at a time (cursor.Row.CodeLine), the cursor's marked as its.
 func (d *drawnSafely) renderCode(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
 		_, _ = w.WriteString("</code></pre>\n")

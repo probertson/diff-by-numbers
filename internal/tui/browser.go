@@ -164,21 +164,21 @@ type cursorPlace struct {
 // draw, is the block. Anywhere the page does not draw, an Acknowledgement, is
 // in no Excerpt.
 func (m model) cursorAt() (cursorPlace, bool) {
-	if !m.inStep() || len(m.cursor.lines) == 0 {
+	if !m.inStep() || len(m.cursor.Rows()) == 0 {
 		return cursorPlace{}, false
 	}
-	line := m.cursor.lines[m.cursor.cursor]
+	line := m.cursor.Current()
 	at := daemon.CursorWire{Step: m.view.Position, Excerpt: -1}
 	switch {
-	case line.ack >= 0 || line.excerpt < 0:
-	case line.codeLine && !fence.MatchString(line.text):
-		at.Excerpt, at.Side, at.Line = line.excerpt, line.side, line.number
-	case line.block > 0:
-		at.Excerpt, at.Block = line.excerpt, line.block
-	case m.cursor.source && line.inBlock > 0:
-		at.Excerpt, at.Block = line.excerpt, line.inBlock
+	case line.Ack >= 0 || line.Excerpt < 0:
+	case line.CodeLine && !fence.MatchString(line.Text):
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	case line.Block > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.Block
+	case m.cursor.Source() && line.InBlock > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.InBlock
 	default:
-		at.Excerpt, at.Side, at.Line = line.excerpt, line.side, line.number
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
 	}
 	return cursorPlace{review: m.client.review, cursor: at}, true
 }

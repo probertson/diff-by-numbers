@@ -183,7 +183,7 @@ func TestReturningFromAnIntroPutsTheCursorWhereItWasLeft(t *testing.T) {
 	m = arriveAt(m, 2, 2, nil)         // back to the intro
 	m = arriveAt(m, 2, 0, step)        // back to Step 2
 
-	if got := m.cursor.lines[m.cursor.cursor].number; got != 26 {
+	if got := m.cursor.Current().Number; got != 26 {
 		t.Errorf("expected the cursor back on line 26, got line %d", got)
 	}
 }

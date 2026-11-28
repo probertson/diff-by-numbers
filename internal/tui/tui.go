@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/probertson/diff-by-numbers/internal/buildinfo"
 	"github.com/probertson/diff-by-numbers/internal/config"
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 	"github.com/probertson/diff-by-numbers/internal/present"
 	"github.com/probertson/diff-by-numbers/internal/selfupdate"
@@ -331,7 +332,7 @@ type model struct {
 	mode             mode
 	note             textarea.Model
 	commentCursor    int           // selected row in the Comment list
-	pendingSel       selectedRun   // the selection awaiting a note
+	pendingSel       cursor.Run    // the selection awaiting a note
 	pendingCode      string        // the code being commented on, shown above the note input
 	editingID        int           // >0 when editing an existing Comment rather than adding
 	reraisingID      int           // >0 when the editor is composing a push-back on that resolution (#80)
@@ -408,7 +409,7 @@ type model struct {
 // kept: it is a gesture in progress, and a restored one would make the next
 // arrow extend it rather than move.
 type leftStep struct {
-	spot     codeLine
+	spot     cursor.Row
 	expanded map[int][]daemon.ExcerptWire
 }
 
@@ -418,13 +419,13 @@ type commentFilter struct {
 	active     bool
 	repository string
 	file       string
-	rows       []rowRef
+	rows       []cursor.RowRef
 }
 
 // covers reports whether a Comment covers any of the filter's rows.
 func (f commentFilter) covers(comment daemon.CommentWire) bool {
 	for _, row := range f.rows {
-		if comment.Covers(f.repository, f.file, row.side, row.line) {
+		if comment.Covers(f.repository, f.file, row.Side, row.Line) {
 			return true
 		}
 	}
@@ -467,13 +468,13 @@ func (m *model) syncCursor() {
 
 // leaveStep records how the Reviewer is leaving the Step in view.
 func (m *model) leaveStep() {
-	if !m.inStep() || len(m.cursor.lines) == 0 {
+	if !m.inStep() || len(m.cursor.Rows()) == 0 {
 		return
 	}
 	if m.leftSteps == nil {
 		m.leftSteps = map[int]leftStep{}
 	}
-	m.leftSteps[m.view.Position] = leftStep{spot: m.cursor.lines[m.cursor.cursor], expanded: m.expanded}
+	m.leftSteps[m.view.Position] = leftStep{spot: m.cursor.Current(), expanded: m.expanded}
 }
 
 // enterStep lays out the Step now in view as the Reviewer last left it, or fresh
@@ -487,7 +488,7 @@ func (m *model) enterStep() {
 	m.expanded = left.expanded
 	m.syncCursor()
 	if visited {
-		m.cursor.restore(left.spot)
+		m.cursor.Restore(left.spot)
 	}
 }
 
@@ -495,7 +496,7 @@ func (m *model) enterStep() {
 // the pane shows at once, with the block's height and a page's, as the pane is
 // drawn now.
 func (m *model) tallBlock() (height, page int, tall bool) {
-	if !m.inStep() || len(m.cursor.lines) == 0 {
+	if !m.inStep() || len(m.cursor.Rows()) == 0 {
 		return 0, 0, false
 	}
 	return m.pane().tallBlock(m.cursor)
@@ -544,9 +545,9 @@ func (m *model) pageBlock(direction int) bool {
 
 // relayout rebuilds the pane after an Acknowledgement expands or collapses, and
 // puts the cursor on spot — found by what it is, since the indices have moved.
-func (m *model) relayout(spot codeLine) {
+func (m *model) relayout(spot cursor.Row) {
 	m.cursor = newStepCursor(m.view.Step, m.expanded, m.showSource)
-	m.cursor.restore(spot)
+	m.cursor.Restore(spot)
 }
 
 // toggleAcknowledgement expands or collapses the Acknowledgement the cursor is in:
@@ -557,15 +558,15 @@ func (m *model) toggleAcknowledgement() {
 		m.status = "nothing to expand on this Step"
 		return
 	}
-	line := m.cursor.lines[m.cursor.cursor]
-	if line.ack < 0 {
+	line := m.cursor.Current()
+	if line.Ack < 0 {
 		m.status = "move down to an Acknowledgement to expand it"
 		return
 	}
-	k := line.ack
-	stop := codeLine{kind: kindStop, ack: k, excerpt: -1}
+	k := line.Ack
+	stop := cursor.Row{Kind: cursor.Stop, Ack: k, Excerpt: -1}
 	m.status = ""
-	if m.cursor.isExpanded(k) {
+	if m.cursor.IsExpanded(k) {
 		delete(m.expanded, k)
 		m.relayout(stop)
 		return
@@ -580,12 +581,7 @@ func (m *model) toggleAcknowledgement() {
 	}
 	m.expanded[k] = views
 	m.relayout(stop)
-	for i, candidate := range m.cursor.lines {
-		if candidate.ack == k && candidate.kind == kindCode {
-			m.cursor.cursor = i
-			break
-		}
-	}
+	m.cursor.EnterAcknowledgement(k)
 }
 
 func (m model) Init() tea.Cmd {
@@ -621,26 +617,26 @@ func tick() tea.Cmd {
 // anchorBody is a selected run as the daemon's /anchor and /comment
 // endpoints take it: the Excerpt and the row at each end, never a range. c and y
 // both send it, so a Comment carries exactly the Anchor y would have copied.
-func anchorBody(run selectedRun) map[string]any {
+func anchorBody(run cursor.Run) map[string]any {
 	body := map[string]any{
-		"excerpt_index": run.excerpt,
-		"start":         map[string]any{"side": run.start.side, "line": run.start.line},
-		"end":           map[string]any{"side": run.end.side, "line": run.end.line},
+		"excerpt_index": run.Excerpt,
+		"start":         map[string]any{"side": run.Start.Side, "line": run.Start.Line},
+		"end":           map[string]any{"side": run.End.Side, "line": run.End.Line},
 	}
 	// A run in acknowledged code counts its Excerpt within that Acknowledgement's
 	// expansion, so the daemon must be told which one.
-	if run.ack >= 0 {
-		body["acknowledgement_index"] = run.ack
+	if run.Ack >= 0 {
+		body["acknowledgement_index"] = run.Ack
 	}
 	// A run of blocks names a row of the block at each end, and the daemon
 	// gathers the blocks' rows, which need not be one run of them.
-	if run.blocks > 0 {
+	if run.Blocks > 0 {
 		body["blocks"] = true
 	}
 	return body
 }
 
-func (c client) raiseComment(run selectedRun, note string) bool {
+func (c client) raiseComment(run cursor.Run, note string) bool {
 	payload := anchorBody(run)
 	payload["note"] = note
 	body, _ := json.Marshal(payload)
@@ -722,7 +718,7 @@ func (m *model) noteBoundary(blocked bool) {
 }
 
 func (m *model) copyAnchor() tea.Cmd {
-	run, ok := m.cursor.selection()
+	run, ok := m.cursor.Selection()
 	if !ok {
 		m.status = oneExcerptStatus
 		return nil
@@ -735,15 +731,15 @@ func (m *model) copyAnchor() tea.Cmd {
 	if copyText(text) {
 		// Counted in what the Reviewer selected: blocks of a formatted Document,
 		// whose source lines they never saw counted, or lines.
-		selected := pluralize(run.rows, "line")
-		if run.blocks > 0 {
-			selected = pluralize(run.blocks, "block")
+		selected := pluralize(run.Rows, "line")
+		if run.Blocks > 0 {
+			selected = pluralize(run.Blocks, "block")
 		}
 		m.status = fmt.Sprintf("copied Anchor for %s — paste it into your agent chat", selected)
 	} else {
 		m.status = "no clipboard tool found; the Anchor could not be copied"
 	}
-	m.cursor.sel = -1
+	m.cursor.ClearSelection()
 	return nil
 }
 
@@ -949,7 +945,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		// The pane's rows do not depend on the terminal's size, so a resize keeps
 		// the cursor where it is; the cursor is only laid out if it never was.
-		if len(m.cursor.lines) == 0 {
+		if len(m.cursor.Rows()) == 0 {
 			m.syncCursor()
 		}
 		m.viewport.SetContent(m.content())
@@ -999,8 +995,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		positionChanged := false
 		newRound := false
-		relaid := false   // the same Step, drawn again from other rows
-		var spot codeLine // where its cursor was, to put it back
+		relaid := false     // the same Step, drawn again from other rows
+		var spot cursor.Row // where its cursor was, to put it back
 		kept := false
 		newConnection := false
 		if msg.err != nil {
@@ -1053,8 +1049,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.view != nil && msg.view != nil && !positionChanged && !newRound &&
 				m.view.SincePreviousRound != msg.view.SincePreviousRound {
 				relaid = true
-				if m.inStep() && len(m.cursor.lines) > 0 {
-					spot, kept = m.cursor.lines[m.cursor.cursor], true
+				if m.inStep() && len(m.cursor.Rows()) > 0 {
+					spot, kept = m.cursor.Current(), true
 				}
 			}
 			// Coming back after losing the daemon, the daemon on the other end may
@@ -1088,7 +1084,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if relaid {
 			m.syncCursor()
 			if kept {
-				m.cursor.restore(spot)
+				m.cursor.Restore(spot)
 			}
 		}
 		if m.view != nil && (m.view.Finished || m.view.Concluded) {
@@ -1241,17 +1237,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.inStep() {
 			// Only a line of code can be selected, commented on or anchored — not an
 			// Acknowledgement's stop, and nothing on a Step with no readable code.
-			interactive := m.cursor.onCode()
+			interactive := m.cursor.OnCode()
 			switch key {
 			case "up", "k":
 				if m.pageBlock(-1) {
 					return m, nil
 				}
-				was := m.cursor.cursor
+				was := m.cursor.At()
 				m.noteBoundary(m.cursor.move(-1))
 				// Coming up into a block taller than the pane lands on its end, which
 				// is the part of it nearest where the Reviewer was reading.
-				if height, page, tall := m.tallBlock(); tall && m.cursor.cursor != was {
+				if height, page, tall := m.tallBlock(); tall && m.cursor.At() != was {
 					m.cursor.scroll = height - page
 				}
 				return m, nil
@@ -1288,17 +1284,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.status = m.noInteractionHint()
 					return m, nil
 				}
-				m.cursor.toggleSelect()
+				m.cursor.ToggleSelect()
 				return m, nil
 			case "esc":
-				m.cursor.sel = -1
+				m.cursor.ClearSelection()
 				return m, nil
 			case "x":
-				if len(m.cursor.lines) == 0 {
+				if len(m.cursor.Rows()) == 0 {
 					m.status = "nothing to expand on this Step"
 					return m, nil
 				}
-				m.cursor.sel = -1
+				m.cursor.ClearSelection()
 				m.toggleAcknowledgement()
 				return m, nil
 			case "y":
@@ -1338,7 +1334,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.status = "review is handed off — press r to resume before commenting"
 					return m, nil
 				}
-				run, ok := m.cursor.selection()
+				run, ok := m.cursor.Selection()
 				if !ok {
 					m.status = oneExcerptStatus
 					return m, nil
@@ -1422,7 +1418,7 @@ func (m model) updateNote(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.editingID = 0
 			m.reraisingID = 0
 			m.writing = noteEditor{}
-			m.cursor.sel = -1
+			m.cursor.ClearSelection()
 			m.mode = m.noteReturn
 			m.note.Blur()
 			return m, m.refresh()
@@ -1941,10 +1937,10 @@ func (m model) modeKeys() string {
 		}
 		return keybar(tokens...)
 	}
-	if !m.inStep() || len(m.cursor.lines) == 0 {
+	if !m.inStep() || len(m.cursor.Rows()) == 0 {
 		return ""
 	}
-	if m.cursor.sel >= 0 {
+	if m.cursor.Selecting() {
 		tokens := []string{"↑/↓ extend", "y copy", "c comment", m.wrapToggleKey()}
 		if m.showsDocument() {
 			tokens = append(tokens, m.sourceToggleKey())
@@ -1955,15 +1951,15 @@ func (m model) modeKeys() string {
 	if len(m.view.Step.Questions) > 0 {
 		tokens = append(tokens, "a answer")
 	}
-	line := m.cursor.lines[m.cursor.cursor]
-	if line.kind == kindCode {
+	line := m.cursor.Current()
+	if line.Kind == cursor.Code {
 		tokens = append(tokens, "<space>/v select", "y copy", "c comment")
 		if _, ok := m.commentAtCursor(); ok {
 			tokens = append(tokens, "e edit")
 		}
 	}
-	if line.ack >= 0 {
-		if m.cursor.isExpanded(line.ack) {
+	if line.Ack >= 0 {
+		if m.cursor.IsExpanded(line.Ack) {
 			tokens = append(tokens, "x collapse")
 		} else {
 			tokens = append(tokens, "x expand")
@@ -2035,8 +2031,8 @@ func (m model) listKeys() string {
 // unavailable where the cursor is — on an Acknowledgement's stop, or on a Step
 // with no readable code.
 func (m model) noInteractionHint() string {
-	if m.inStep() && len(m.cursor.lines) > 0 && m.cursor.lines[m.cursor.cursor].kind == kindStop {
-		if m.cursor.isExpanded(m.cursor.lines[m.cursor.cursor].ack) {
+	if m.inStep() && len(m.cursor.Rows()) > 0 && m.cursor.Current().Kind == cursor.Stop {
+		if m.cursor.IsExpanded(m.cursor.Current().Ack) {
 			return "move down into the code to select it"
 		}
 		return "expand with x to select code"
@@ -2088,7 +2084,7 @@ func (m model) listView() string {
 	}
 	title := pluralize(len(list), "Comment")
 	if m.commentFilter.active {
-		title = fmt.Sprintf("%s on %s:%d", pluralize(len(list), "Comment"), m.commentFilter.file, m.commentFilter.rows[0].line)
+		title = fmt.Sprintf("%s on %s:%d", pluralize(len(list), "Comment"), m.commentFilter.file, m.commentFilter.rows[0].Line)
 	}
 	items := make([][]string, 0, len(list))
 	for i, comment := range list {
@@ -2395,11 +2391,11 @@ func (m model) commentAtCursor() (daemon.CommentWire, bool) {
 // or, on a block of a formatted Document, any row of the block, since that is
 // where the block's mark says a Comment is.
 func (m model) cursorFilter() commentFilter {
-	line := m.cursor.lines[m.cursor.cursor]
+	line := m.cursor.Current()
 	excerpt := m.cursor.excerptOf(m.view.Step, line)
 	filter := commentFilter{active: true, repository: excerpt.Repository, file: excerpt.File}
-	if line.block == 0 {
-		filter.rows = []rowRef{{side: line.side, line: line.number}}
+	if line.Block == 0 {
+		filter.rows = []cursor.RowRef{{Side: line.Side, Line: line.Number}}
 		return filter
 	}
 	filter.rows = blockRefs(line, excerpt)
@@ -2438,7 +2434,7 @@ func (m *model) clampCommentCursor(length int) {
 // commentsAtCursor returns every Comment anchored over the cursor's line, or
 // any row of its block.
 func (m model) commentsAtCursor() []daemon.CommentWire {
-	if !m.inStep() || !m.cursor.onCode() {
+	if !m.inStep() || !m.cursor.OnCode() {
 		return nil
 	}
 	filter := m.cursorFilter()

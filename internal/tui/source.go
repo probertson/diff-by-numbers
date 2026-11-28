@@ -24,14 +24,14 @@ func (m *model) toggleSource() {
 		return
 	}
 	m.status = ""
-	if len(m.cursor.lines) == 0 {
+	if len(m.cursor.Rows()) == 0 {
 		m.showSource = !m.showSource
 		m.syncCursor()
 		return
 	}
 	row := m.cursorRow()
 	m.showSource = !m.showSource
-	m.relayout(m.cursor.lines[m.cursor.cursor])
+	m.relayout(m.cursor.Current())
 	m.cursor.held, m.cursor.heldRow = true, row
 }
 
@@ -74,12 +74,12 @@ func (m model) showsDocument() bool {
 // it, and nothing is struck through. A Comment is the gutter's mark, as in the
 // formatted view, so the text colour is left to say what changed.
 func sourceRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrapAll bool) []string {
-	line := cur.lines[i]
+	line := cur.Rows()[i]
 	sign, colour := " ", lipgloss.TerminalColor(lipgloss.NoColor{})
 	switch {
-	case line.changed && present.RemovedSide(line.side):
+	case line.Changed && present.RemovedSide(line.Side):
 		sign, colour = "-", docRed
-	case line.changed:
+	case line.Changed:
 		sign, colour = "+", docGreen
 	}
 	mark := " "
@@ -87,22 +87,22 @@ func sourceRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrap
 		mark = lipgloss.NewStyle().Foreground(commentColor).Render("●")
 	}
 	signed := lipgloss.NewStyle().Foreground(colour).Render(sign)
-	gutter := signed + " " + mark + " " + dimSt.Render(fmt.Sprintf("%5d │", line.number)) + " "
+	gutter := signed + " " + mark + " " + dimSt.Render(fmt.Sprintf("%5d │", line.Number)) + " "
 
-	isCursor := i == cur.cursor
-	selected := cur.sel >= 0 && cur.inSelection(i)
-	runes, changedRunes := expandTabs(line.text, line.emphasis)
+	isCursor := i == cur.At()
+	selected := cur.Selecting() && cur.InSelection(i)
+	runes, changedRunes := expandTabs(line.Text, line.Emphasis)
 	rows := wrapLine(runes, gutter, width-2, wrapCap, isCursor || wrapAll)
 
 	base := lipgloss.NewStyle()
-	if !line.changed && !isCursor {
+	if !line.Changed && !isCursor {
 		base = base.Foreground(subtle)
 	}
 	if isCursor {
 		base = base.Bold(true)
 	}
 	changed := base.Foreground(colour)
-	wholeLine := len(line.emphasis) == 0
+	wholeLine := len(line.Emphasis) == 0
 
 	out := make([]string, 0, len(rows))
 	for ri, row := range rows {
@@ -117,9 +117,9 @@ func sourceRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrap
 		case selected:
 			out = append(out, caret+row.prefix+selSt.Render(row.chunk))
 			continue
-		case !line.changed || wholeLine:
+		case !line.Changed || wholeLine:
 			style := base
-			if line.changed {
+			if line.Changed {
 				style = changed
 			}
 			out = append(out, caret+row.prefix+style.Render(row.chunk))

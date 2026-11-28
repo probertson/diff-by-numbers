@@ -8,8 +8,19 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
+
+// place puts the cursor on row i of the pane, for a test that draws a row under
+// the cursor or away from it. It finds the row by what it is, as the TUI puts
+// the cursor back on a remembered row.
+func (c *stepCursor) place(i int) {
+	c.Restore(c.Rows()[i])
+	if c.At() != i {
+		panic(fmt.Sprintf("row %d is the same place as row %d", i, c.At()))
+	}
+}
 
 // lineWith returns the single output line containing marker, failing if there is
 // not exactly one — a small helper for the render tests that need to inspect one
@@ -53,7 +64,7 @@ func TestRenderStepKeepsTheExplanationOnScreen(t *testing.T) {
 	// The cursor at the very bottom of the code is the hard case: the code window
 	// has scrolled as far as it goes, yet the explanation must still be present.
 	cur := newStepCursor(step, nil, false)
-	cur.cursor = len(cur.lines) - 1
+	cur.place(len(cur.Rows()) - 1)
 
 	out := renderStep(paneInputs{step: step, cur: cur, width: width, height: height})
 
@@ -150,12 +161,12 @@ func TestACommentBelongsToItsOwnRepositoryNotASameNamedFileInAnother(t *testing.
 		},
 		cursor: newStepCursor(step, nil, false),
 	}
-	m.cursor.cursor = 1 // the second repository's row
+	m.cursor.place(1) // the second repository's row
 
 	marked := m.commentedLines()
 	_, onSecond := m.commentAtCursor()
 	hereOnSecond := m.commentsAtCursor()
-	m.commentFilter = commentFilter{active: true, repository: "/b", file: "app.ts", rows: []rowRef{{side: "new", line: 3}}}
+	m.commentFilter = commentFilter{active: true, repository: "/b", file: "app.ts", rows: []cursor.RowRef{{Side: "new", Line: 3}}}
 	listedForSecond := m.filteredComments()
 
 	if !marked[commentKey("/a", "app.ts", "new", 3)] {
@@ -204,11 +215,11 @@ func TestACommentAttachesToItsOwnSideNotTheRowSharingItsNumber(t *testing.T) {
 		t.Error("the after-side row sharing the line number must not be marked")
 	}
 
-	m.cursor.cursor = 0 // the before-side row
+	m.cursor.place(0) // the before-side row
 	if _, ok := m.commentAtCursor(); !ok {
 		t.Error("expected the Comment to be found on the before-side row")
 	}
-	m.cursor.cursor = 1 // the after-side row
+	m.cursor.place(1) // the after-side row
 	if _, ok := m.commentAtCursor(); ok {
 		t.Error("the after-side row must not resolve to the before-side's Comment")
 	}
@@ -363,130 +374,6 @@ func TestManifestSuffixPluralizesTheLineCount(t *testing.T) {
 	}
 }
 
-func TestExtendAnchorsThenGrowsTheSelection(t *testing.T) {
-	// shift+arrow should behave like an editor: the first extend drops an anchor at
-	// the cursor and moves, and each further extend grows the range from that anchor.
-	step := &daemon.StepWire{
-		Name: "Range", Explanation: "x",
-		Excerpts: []daemon.ExcerptWire{{File: "a.go", Side: "new", FirstLine: 1, LastLine: 4, Lines: []daemon.LineWire{
-			{Number: 1, Text: "one", Changed: true},
-			{Number: 2, Text: "two", Changed: true},
-			{Number: 3, Text: "three", Changed: true},
-			{Number: 4, Text: "four", Changed: true},
-		}}},
-	}
-	cur := newStepCursor(step, nil, false) // cursor at line 1, no selection
-
-	cur.extend(1)
-	cur.extend(1)
-
-	run, ok := cur.selection()
-
-	if !ok {
-		t.Fatal("expected a valid selection after extending")
-	}
-	if run.start.line != 1 || run.end.line != 3 || run.rows != 3 {
-		t.Errorf("expected the selection to span lines 1-3, got %d-%d over %d rows", run.start.line, run.end.line, run.rows)
-	}
-}
-
-func TestExtendKeepsTheAnchorWhenReversingDirection(t *testing.T) {
-	step := &daemon.StepWire{
-		Name: "Range", Explanation: "x",
-		Excerpts: []daemon.ExcerptWire{{File: "a.go", Side: "new", FirstLine: 1, LastLine: 4, Lines: []daemon.LineWire{
-			{Number: 1, Text: "one", Changed: true},
-			{Number: 2, Text: "two", Changed: true},
-			{Number: 3, Text: "three", Changed: true},
-			{Number: 4, Text: "four", Changed: true},
-		}}},
-	}
-	cur := newStepCursor(step, nil, false)
-	cur.cursor = 2 // start on line 3
-
-	cur.extend(-1) // anchor at line 3, move up to line 2
-
-	run, ok := cur.selection()
-
-	if !ok {
-		t.Fatal("expected a valid selection after extending up")
-	}
-	if run.start.line != 2 || run.end.line != 3 {
-		t.Errorf("expected the selection to span lines 2-3, got %d-%d", run.start.line, run.end.line)
-	}
-}
-
-// twoExcerptStep is a Step whose code lines run across an Excerpt boundary, so a
-// test can push a selection at it.
-func twoExcerptStep() *daemon.StepWire {
-	return &daemon.StepWire{
-		Name: "Two files", Explanation: "x",
-		Excerpts: []daemon.ExcerptWire{
-			{File: "a.go", Side: "new", FirstLine: 1, LastLine: 2, Lines: []daemon.LineWire{
-				{Number: 1, Text: "one", Side: "new", Changed: true},
-				{Number: 2, Text: "two", Side: "new", Changed: true},
-			}},
-			{File: "b.go", Side: "new", FirstLine: 1, LastLine: 2, Lines: []daemon.LineWire{
-				{Number: 1, Text: "three", Side: "new", Changed: true},
-				{Number: 2, Text: "four", Side: "new", Changed: true},
-			}},
-		},
-	}
-}
-
-func TestASelectionCannotGrowPastTheExcerptItAnchoredIn(t *testing.T) {
-	// A Comment anchors inside one Excerpt, so the movement that would carry
-	// the selection out of it is refused rather than allowed and rejected later (#57).
-	cur := newStepCursor(twoExcerptStep(), nil, false)
-
-	cur.extend(1)            // anchor on a.go:1, move to a.go:2 — the last row of the Excerpt
-	blocked := cur.extend(1) // would cross into b.go
-
-	if !blocked {
-		t.Error("expected the extend across the Excerpt boundary to be refused")
-	}
-	run, ok := cur.selection()
-	if !ok {
-		t.Fatal("expected the selection to survive the refused movement")
-	}
-	if run.excerpt != 0 || run.rows != 2 {
-		t.Errorf("expected the selection to stay at 2 rows of Excerpt 0, got %+v", run)
-	}
-}
-
-func TestARefusedExtendLeavesNoSelectionBehind(t *testing.T) {
-	// shift+arrow drops its anchor before it knows whether it may move. When the
-	// move is refused, the Reviewer must not be left holding a selection they never
-	// made — which would silently clamp their plain arrows too.
-	cur := newStepCursor(twoExcerptStep(), nil, false)
-	cur.cursor = 1 // the last row of the first Excerpt, nothing selected
-
-	blocked := cur.extend(1)
-
-	if !blocked {
-		t.Fatal("expected the extend across the Excerpt boundary to be refused")
-	}
-	if cur.sel >= 0 {
-		t.Error("expected a refused extend to leave the Reviewer unselected")
-	}
-}
-
-func TestPlainMovementIsClampedTooWhileASelectionIsAlive(t *testing.T) {
-	// Selection is modal here: plain arrows grow it just as shift+arrow does, so
-	// they meet the same boundary.
-	cur := newStepCursor(twoExcerptStep(), nil, false)
-	cur.toggleSelect() // anchor on a.go:1
-	cur.move(1)        // to a.go:2
-
-	blocked := cur.move(1)
-
-	if !blocked {
-		t.Error("expected the plain movement across the boundary to be refused")
-	}
-	if cur.cursor != 1 {
-		t.Errorf("expected the cursor to stay on the last row of the Excerpt, got row %d", cur.cursor)
-	}
-}
-
 func TestTheBoundaryMessageIsTakenBackOnceMovementSucceeds(t *testing.T) {
 	// It describes the keypress that was refused, not a standing condition, so it
 	// must not still be explaining a cursor the Reviewer can see moving.
@@ -523,52 +410,6 @@ func TestAKeypressOnAStepTakesTheStatusBackSoTheStepsKeysShowAgain(t *testing.T)
 	}
 	if !strings.Contains(after.View(), "↑/↓"+nbsp+"move") {
 		t.Error("expected the Step's own keys back in the keybar once the status is gone")
-	}
-}
-
-func TestTheCursorCrossesExcerptsFreelyWithNoSelection(t *testing.T) {
-	// The clamp belongs to a live selection, not to the key: reading is unrestricted.
-	cur := newStepCursor(twoExcerptStep(), nil, false)
-	cur.move(1)
-
-	blocked := cur.move(1)
-
-	if blocked {
-		t.Error("expected an unselected cursor to cross the Excerpt boundary")
-	}
-	if cur.lines[cur.cursor].excerpt != 1 {
-		t.Errorf("expected the cursor to reach the second Excerpt, got Excerpt %d", cur.lines[cur.cursor].excerpt)
-	}
-}
-
-func TestASelectionMayCrossFromTheBeforeSideToTheAfterSide(t *testing.T) {
-	// The Reviewer reads one interleaved block, so a point about a removal and its
-	// replacement is one selection, not two (#57).
-	step := &daemon.StepWire{
-		Name: "Edit", Explanation: "two became TWO",
-		Excerpts: []daemon.ExcerptWire{{File: "guard.go", Side: "new", FirstLine: 1, LastLine: 3, Lines: []daemon.LineWire{
-			{Number: 1, Text: "reference one", Side: "new"},
-			{Number: 2, Text: "the old guard", Side: "old", Changed: true},
-			{Number: 2, Text: "the new guard", Side: "new", Changed: true},
-			{Number: 3, Text: "and its helper", Side: "new", Changed: true},
-		}}},
-	}
-	cur := newStepCursor(step, nil, false)
-	cur.cursor = 1 // the removed row
-
-	cur.extend(1)
-	cur.extend(1)
-
-	run, ok := cur.selection()
-
-	if !ok {
-		t.Fatal("expected a selection crossing the sides to be anchorable")
-	}
-	if run.start != (rowRef{side: "old", line: 2}) || run.end != (rowRef{side: "new", line: 3}) {
-		t.Errorf("expected the run to reach from the removed row to the last added row, got %+v", run)
-	}
-	if run.rows != 3 {
-		t.Errorf("expected the run to span 3 rows, got %d", run.rows)
 	}
 }
 
@@ -653,7 +494,7 @@ func TestRenderStepWrapsTheCursorLineInPlace(t *testing.T) {
 	step := wrapStep()
 	const width, height = 40, 40
 	cur := newStepCursor(step, nil, false)
-	cur.cursor = 1 // the long line
+	cur.place(1) // the long line
 
 	out := renderStep(paneInputs{step: step, cur: cur, width: width, height: height})
 

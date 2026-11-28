@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
@@ -17,7 +18,7 @@ func TestASelectionIsComposedIntoAnAnchorByARealDaemon(t *testing.T) {
 	t.Cleanup(server.Close)
 	reviewID := postedReview(t, server.URL)
 	reviewerAct(t, server.URL, reviewID, "goto/1", nil)
-	run := selectedRun{ack: -1, excerpt: 0, start: rowRef{side: "new", line: 3}, end: rowRef{side: "new", line: 4}, rows: 2}
+	run := cursor.Run{Ack: -1, Excerpt: 0, Start: cursor.RowRef{Side: "new", Line: 3}, End: cursor.RowRef{Side: "new", Line: 4}, Rows: 2}
 
 	anchor, ok := client{base: server.URL}.on(reviewID).composeAnchor(run)
 

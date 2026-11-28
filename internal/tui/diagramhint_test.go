@@ -138,9 +138,9 @@ func TestASelectionReachingADiagramTakesNoHintRow(t *testing.T) {
 
 	selecting := press(press(m, "v"), "down")
 
-	run, ok := selecting.cursor.selection()
-	if !ok || run.rows != 2 {
-		t.Errorf("expected the blank line and the fence selected, 2 lines, got %d (selected: %v)", run.rows, ok)
+	run, ok := selecting.cursor.Selection()
+	if !ok || run.Rows != 2 {
+		t.Errorf("expected the blank line and the fence selected, 2 lines, got %d (selected: %v)", run.Rows, ok)
 	}
 }
 

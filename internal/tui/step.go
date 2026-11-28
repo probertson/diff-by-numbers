@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/probertson/diff-by-numbers/internal/config"
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 	"github.com/probertson/diff-by-numbers/internal/present"
 )
@@ -27,102 +28,19 @@ func fileLabel(repository, file string, showRepo bool) string {
 	return file
 }
 
-// lineKind says what a row of a Step's pane is to the cursor.
-type lineKind int
-
-const (
-	// kindCode is a line of code: selectable, commentable, anchorable.
-	kindCode lineKind = iota
-	// kindStop is an Acknowledgement's header row: the cursor rests on it to
-	// expand or collapse the Acknowledgement, but there is no code to select.
-	kindStop
-	// kindNote stands for an expanded file with no lines to show — an Opaque
-	// Change, or code that could not be read. It is drawn so nothing the
-	// Acknowledgement claims goes unseen, but the cursor never lands on it.
-	kindNote
-	// kindSignpost stands where a before-side would go, saying which Steps draw
-	// it instead. Like a note it is drawn but is not code: the cursor passes over
-	// it, and nothing can be selected, copied or commented from it.
-	kindSignpost
-)
-
-// passedOver reports whether the cursor skips a row rather than resting on it.
-// Both kinds are drawn — nothing goes unseen — but neither is a place in the
-// code, so stopping on one would offer the Reviewer actions it cannot perform.
-func (k lineKind) passedOver() bool { return k == kindNote || k == kindSignpost }
-
-// codeLine is one row of a Step's pane the cursor knows about: a code line, an
-// Acknowledgement's stop, or a note in an expansion. ack is the Acknowledgement
-// it belongs to, or -1 for the Step's own Excerpts; excerpt then indexes the
-// Step's Excerpts or that Acknowledgement's expansion. Selection works within a
-// single Excerpt.
-type codeLine struct {
-	kind    lineKind
-	ack     int
-	excerpt int
-	number  int
-	side    string
-	text    string
-	changed bool
-	// emphasis is the [start, end) rune ranges of this line's text that its
-	// edit removed or added (#81, #125).
-	emphasis [][2]int
-	// block is, for a stop on a whole block of a Document Excerpt, the block's
-	// number among the Excerpt's Blocks (from 1), and rows the indexes of its
-	// rows among the Excerpt's Lines; number and side are then its first row's,
-	// and lastRow its last row's. A line of code has block 0.
-	block   int
-	rows    []int
-	lastRow rowRef
-	// codeLine marks a stop on one line of a Document's code block, which is
-	// read as code is, a line at a time: its block is the code block's, and
-	// rows that line's, with any lines an edit replaced above it.
-	codeLine bool
-	// inBlock is, for a line of a Document shown as source, the block it
-	// belongs to, so the cursor can go from the line to its block when the
-	// Document is formatted again. A blank line between blocks belongs to the
-	// one above it, which it ends.
-	inBlock int
-	// path is the heading path the Excerpt's file header names over this row,
-	// as dbn gives it: a block's own, or a line's (#145). Code has none.
-	path []string
-	// diagramHint reports whether this is where a Mermaid diagram begins, so the
-	// row saying its drawing is in the browser is drawn above it: a diagram
-	// block's stop, or its first line shown as source, or the first row of an
-	// Excerpt of a diagram file.
-	diagramHint bool
-}
-
-// sameExcerpt reports whether two rows lie in the same Excerpt — a narrated one,
-// or one of an Acknowledgement's expansion.
-func (l codeLine) sameExcerpt(other codeLine) bool {
-	return l.ack == other.ack && l.excerpt == other.excerpt
-}
-
-// sameSpot reports whether two rows are the same place in the Step, by identity
-// rather than index: expanding or collapsing an Acknowledgement shifts every
-// index after it, but not what a row is.
-func (l codeLine) sameSpot(other codeLine) bool {
-	return l.kind == other.kind && l.ack == other.ack && l.excerpt == other.excerpt &&
-		l.side == other.side && l.number == other.number
-}
-
-// stepCursor holds the cursor and selection over a Step's pane: its own code,
-// then each Acknowledgement's stop followed, when expanded, by the code it
-// stands in for. It is rebuilt whenever the Step or an expansion changes.
+// stepCursor is the cursor over a Step's pane (package cursor, which decides
+// where it can stop and how it moves) with what only the TUI draws by: the
+// Acknowledgements' expansions as the daemon sent them, and where a tall block
+// is scrolled to or the window held. It is rebuilt whenever the Step or an
+// expansion changes.
 type stepCursor struct {
-	lines    []codeLine
-	cursor   int // index into lines
-	sel      int // selection start index, or -1 for none
+	cursor.Cursor
 	expanded map[int][]daemon.ExcerptWire
 	// scroll is how many rows of the cursor's block are scrolled past, when the
 	// block is taller than the pane and is being paged through.
 	scroll int
-	// source reports whether the pane shows each Document's source rather than
-	// formatting it, so the cursor stops on its lines rather than its blocks.
-	source bool
 	// held keeps the cursor's first row on screen row heldRow of the pane, rather
-	// than centring the window on it, until the cursor moves: switching a
+	// than centering the window on it, until the cursor moves: switching a
 	// Document's view keeps the text being read where the eye already is.
 	held    bool
 	heldRow int
@@ -133,199 +51,48 @@ type stepCursor struct {
 // Acknowledgement the Reviewer has expanded, by index; an absent one is
 // collapsed to its stop.
 func newStepCursor(step *daemon.StepWire, expanded map[int][]daemon.ExcerptWire, source bool) stepCursor {
-	var lines []codeLine
-	for ei, excerpt := range step.Excerpts {
-		lines = append(lines, stopsIn(excerpt, -1, ei, source)...)
-	}
-	for k := range step.Acknowledgements {
-		lines = append(lines, codeLine{kind: kindStop, ack: k, excerpt: -1})
-		for ei, excerpt := range expanded[k] {
-			if len(excerpt.Lines) == 0 {
-				lines = append(lines, codeLine{kind: kindNote, ack: k, excerpt: ei})
-				continue
-			}
-			lines = append(lines, stopsIn(excerpt, k, ei, source)...)
+	opened := map[int][]cursor.Excerpt{}
+	for k, excerpts := range expanded {
+		opened[k] = []cursor.Excerpt{}
+		for _, excerpt := range excerpts {
+			opened[k] = append(opened[k], excerpt.CursorExcerpt())
 		}
 	}
-	// A Step can open on a row the cursor may not rest on: a Step showing the
-	// tail of a rewrite begins with the signpost saying where its before-side is.
-	cursor := 0
-	for cursor < len(lines) && lines[cursor].kind.passedOver() {
-		cursor++
-	}
-	if cursor == len(lines) {
-		cursor = 0
-	}
-	return stepCursor{lines: lines, cursor: cursor, sel: -1, expanded: expanded, source: source}
-}
-
-// stopsIn is where the cursor stops in one Excerpt: on each line of code, or, in
-// a Document, on each block, which is the unit prose is read in. The blank lines
-// between blocks are no stop; a row of a Document in no block is a line. A
-// Document shown as source stops on every line, as code does.
-//
-// A block's rows are one stop even where they are not together: the lines an
-// edit replaced are drawn above the lines that replaced them, and a block an
-// edit removed outright may sit between the two. A code block, other than a
-// diagram, is code, so it stops on each of its lines (codeLine).
-func stopsIn(excerpt daemon.ExcerptWire, ack, ei int, source bool) []codeLine {
-	var stops []codeLine
-	stopOf := map[int]int{}     // by block
-	hinted := map[int]bool{}    // diagram blocks already headed, shown as source
-	replaced := map[int][]int{} // a code block's replaced rows, not yet given a line's stop
-	// A code block none of whose own lines is shown is one stop, as any block is.
-	byLine := map[int]bool{}
-	for _, line := range excerpt.Lines {
-		if isCodeBlock(excerpt, line.Block) && !line.Signpost && lineSide(line, excerpt) == excerpt.Blocks[line.Block-1].Side {
-			byLine[line.Block] = true
-		}
-	}
-	for i, line := range excerpt.Lines {
-		if source && len(excerpt.Blocks) > 0 {
-			stop := rowFor(line, excerpt, ack, ei)
-			stop.inBlock = blockNear(excerpt, i)
-			if isDiagramBlock(excerpt, line.Block) && !hinted[line.Block] {
-				hinted[line.Block], stop.diagramHint = true, true
-			}
-			stops = append(stops, stop)
-			continue
-		}
-		if len(excerpt.Blocks) == 0 || line.Block == 0 {
-			if len(excerpt.Blocks) > 0 && strings.TrimSpace(line.Text) == "" {
-				continue
-			}
-			stops = append(stops, rowFor(line, excerpt, ack, ei))
-			continue
-		}
-		last := rowRef{side: lineSide(line, excerpt), line: line.Number}
-		if byLine[line.Block] {
-			block := excerpt.Blocks[line.Block-1]
-			// The lines an edit replaced are drawn above the line after them,
-			// whose stop they join.
-			if lineSide(line, excerpt) != block.Side {
-				replaced[line.Block] = append(replaced[line.Block], i)
-				continue
-			}
-			stop := rowFor(line, excerpt, ack, ei)
-			stop.block, stop.codeLine, stop.lastRow, stop.path = line.Block, true, last, block.Path
-			stop.rows = append(replaced[line.Block], i)
-			delete(replaced, line.Block)
-			stopOf[line.Block] = len(stops)
-			stops = append(stops, stop)
-			continue
-		}
-		if n, ok := stopOf[line.Block]; ok {
-			stops[n].rows = append(stops[n].rows, i)
-			stops[n].lastRow = last
-			continue
-		}
-		stopOf[line.Block] = len(stops)
-		stop := rowFor(line, excerpt, ack, ei)
-		stop.block, stop.rows, stop.lastRow = line.Block, []int{i}, last
-		stop.diagramHint = isDiagramBlock(excerpt, line.Block)
-		if line.Block <= len(excerpt.Blocks) {
-			// A block is headed by its own path, though a row an edit replaced
-			// within it sits under the old headings.
-			stop.path = excerpt.Blocks[line.Block-1].Path
-		}
-		stops = append(stops, stop)
-	}
-	// Replaced lines with no line after them join the block's last line.
-	for b, rows := range replaced {
-		stops[stopOf[b]].rows = append(stops[stopOf[b]].rows, rows...)
-	}
-	// A diagram file is code, so it is headed where each of its Excerpts begins.
-	if excerpt.DiagramFile != nil && len(stops) > 0 {
-		stops[0].diagramHint = true
-	}
-	return stops
-}
-
-// isCodeBlock reports whether block b of a Document Excerpt is a code block
-// read as code: any but a diagram, which is drawn as a picture.
-func isCodeBlock(excerpt daemon.ExcerptWire, b int) bool {
-	return b > 0 && b <= len(excerpt.Blocks) && excerpt.Blocks[b-1].Kind == string(blockCode) && !isDiagramBlock(excerpt, b)
-}
-
-// blockNear is the block row i of a Document lies in or, for a row in none, the
-// nearest block above it, or else below it; 0 when there are no blocks at all.
-func blockNear(excerpt daemon.ExcerptWire, i int) int {
-	for at := i; at >= 0; at-- {
-		if b := excerpt.Lines[at].Block; b > 0 {
-			return b
-		}
-	}
-	for _, line := range excerpt.Lines[i:] {
-		if line.Block > 0 {
-			return line.Block
-		}
-	}
-	return 0
-}
-
-// rowFor turns one rendered line into a cursor row, keeping a signpost out of
-// the code kind so it cannot be selected or quoted as source.
-func rowFor(line daemon.LineWire, excerpt daemon.ExcerptWire, ack, ei int) codeLine {
-	kind := kindCode
-	if line.Signpost {
-		kind = kindSignpost
-	}
-	return codeLine{
-		kind: kind, ack: ack, excerpt: ei,
-		number: line.Number, side: lineSide(line, excerpt), text: line.Text, changed: line.Changed,
-		emphasis: line.Emphasis, path: line.Path,
-	}
-}
-
-// isExpanded reports whether Acknowledgement k is showing its code.
-func (c stepCursor) isExpanded(k int) bool {
-	_, ok := c.expanded[k]
-	return ok
-}
-
-// onCode reports whether the cursor is on a line of code, the only row that can
-// be selected, commented on or anchored.
-func (c stepCursor) onCode() bool {
-	return len(c.lines) > 0 && c.lines[c.cursor].kind == kindCode
+	return stepCursor{Cursor: cursor.New(step.CursorStep(), opened, source), expanded: expanded}
 }
 
 // excerptOf is the Excerpt a row lies in: one of the Step's own, or one of an
 // Acknowledgement's expansion.
-func (c stepCursor) excerptOf(step *daemon.StepWire, line codeLine) daemon.ExcerptWire {
-	if line.ack >= 0 {
-		return c.expanded[line.ack][line.excerpt]
+func (c stepCursor) excerptOf(step *daemon.StepWire, line cursor.Row) daemon.ExcerptWire {
+	if line.Ack >= 0 {
+		return c.expanded[line.Ack][line.Excerpt]
 	}
-	return step.Excerpts[line.excerpt]
+	return step.Excerpts[line.Excerpt]
 }
 
-// restore puts the cursor back on a remembered row. A row remembered in the
-// other view of a Document finds its counterpart: a block its first line, and a
-// line the block it lies in. A row inside an Acknowledgement that is no longer
-// expanded falls back to that Acknowledgement's stop; a row that is gone
-// altogether leaves the cursor where it is.
-func (c *stepCursor) restore(spot codeLine) {
-	for i, line := range c.lines {
-		if line.sameSpot(spot) {
-			c.cursor = i
-			return
-		}
-	}
-	if spot.inBlock > 0 {
-		for i, line := range c.lines {
-			if line.sameExcerpt(spot) && line.block == spot.inBlock {
-				c.cursor = i
-				return
-			}
-		}
-	}
-	if spot.ack < 0 {
-		return
-	}
-	for i, line := range c.lines {
-		if line.kind == kindStop && line.ack == spot.ack {
-			c.cursor = i
-			return
-		}
+// move steps the cursor by delta rows (cursor.Cursor.Move), reporting whether
+// a live selection's Excerpt blocked it. Once the cursor has moved, the block
+// it is on starts from its top and the window is no longer held.
+func (c *stepCursor) move(delta int) (blocked bool) {
+	was := c.At()
+	blocked = c.Move(delta)
+	c.moved(was)
+	return blocked
+}
+
+// extend grows the selection by moving the cursor (cursor.Cursor.Extend), as
+// move does.
+func (c *stepCursor) extend(delta int) (blocked bool) {
+	was := c.At()
+	blocked = c.Extend(delta)
+	c.moved(was)
+	return blocked
+}
+
+func (c *stepCursor) moved(was int) {
+	if c.At() != was {
+		c.scroll = 0
+		c.held = false
 	}
 }
 
@@ -337,157 +104,6 @@ func lineSide(line daemon.LineWire, excerpt daemon.ExcerptWire) string {
 		return line.Side
 	}
 	return excerpt.Side
-}
-
-// move steps the cursor by delta rows it can land on — past any note — clamped to
-// the pane and, while a selection is alive, to the Excerpt that selection
-// anchored in. A Comment anchors inside one Excerpt, so rather than let the
-// selection grow somewhere it cannot be raised and reject it later, the movement
-// itself is refused (#57). It reports whether the boundary blocked it, so the
-// caller can say why nothing moved.
-//
-// The clamp is conditioned on a live selection rather than on the keypress, so a
-// key that first clears the selection and then moves is unaffected by it.
-func (c *stepCursor) move(delta int) (blocked bool) {
-	if len(c.lines) == 0 {
-		return false
-	}
-	direction, count := 1, delta
-	if delta < 0 {
-		direction, count = -1, -delta
-	}
-	target := c.cursor
-	for ; count > 0; count-- {
-		next := target + direction
-		for next >= 0 && next < len(c.lines) && c.lines[next].kind.passedOver() {
-			next += direction
-		}
-		if next < 0 || next >= len(c.lines) {
-			break
-		}
-		target = next
-	}
-	if c.sel >= 0 && target != c.cursor {
-		anchor := c.lines[c.sel]
-		if c.lines[target].kind != kindCode || !c.lines[target].sameExcerpt(anchor) {
-			return true
-		}
-	}
-	if target != c.cursor {
-		c.scroll = 0
-		c.held = false
-	}
-	c.cursor = target
-	return false
-}
-
-// extend grows the selection by moving the cursor, dropping an anchor at the
-// current line first if none is set. It backs shift+arrow, the editor-conventional
-// way to select a range without first pressing a select key.
-//
-// A refused movement leaves no trace: the anchor it would have dropped is taken
-// back, so a shift+arrow at an Excerpt boundary does not leave the Reviewer in a
-// selection they never made and did not see begin.
-func (c *stepCursor) extend(delta int) (blocked bool) {
-	if len(c.lines) == 0 {
-		return false
-	}
-	was := c.sel
-	if c.sel < 0 {
-		c.sel = c.cursor
-	}
-	if c.move(delta) {
-		c.sel = was
-		return true
-	}
-	return false
-}
-
-func (c *stepCursor) toggleSelect() {
-	if c.sel == c.cursor {
-		c.sel = -1
-		return
-	}
-	c.sel = c.cursor
-}
-
-// rowRef names one rendered row by the side it belongs to and its line number on
-// that side — what the daemon needs to find it again among the Excerpt's rows.
-type rowRef struct {
-	side string
-	line int
-}
-
-// selectedRun is the run of rendered rows the Reviewer has selected: the Excerpt
-// it lies in, the row at each end, and how many rows it spans. The rows between
-// the ends are deliberately not named here — the daemon owns the order they are
-// in, and re-deriving it client-side would be a second copy of that knowledge.
-//
-// A run of a formatted Document's blocks names the first row of the block at
-// each end, and blocks counts them; it is 0 for a run of lines.
-type selectedRun struct {
-	ack        int // the Acknowledgement whose expansion it lies in, or -1
-	excerpt    int
-	start, end rowRef
-	rows       int
-	blocks     int
-}
-
-// selection returns the run currently selected, and whether it can be anchored.
-// It may cross from the before-side to the after-side of a unified diff: the
-// Reviewer reads one interleaved block, and a point is often about the removal
-// and its replacement together (#57). It may not straddle two Excerpts — the
-// clamp in move keeps a live selection inside one, so this asserts rather than
-// assumes it.
-func (c stepCursor) selection() (selectedRun, bool) {
-	if len(c.lines) == 0 {
-		return selectedRun{}, false
-	}
-	start := c.cursor
-	if c.sel >= 0 {
-		start = c.sel
-	}
-	end := c.cursor
-	if start > end {
-		start, end = end, start
-	}
-	first, last := c.lines[start], c.lines[end]
-	if first.kind != kindCode || last.kind != kindCode || !first.sameExcerpt(last) {
-		return selectedRun{}, false
-	}
-	run := selectedRun{
-		ack:     first.ack,
-		excerpt: first.excerpt,
-		start:   rowRef{side: first.side, line: first.number},
-		end:     rowRef{side: last.side, line: last.number},
-		rows:    end - start + 1,
-	}
-	if first.block > 0 && last.block > 0 && !(first.codeLine && last.codeLine) {
-		// A run of blocks: the daemon takes each block whole, with whatever the
-		// Anchor needs to read it by (a table's header row), and the rows of one
-		// block need not be one run, so the ends name blocks, not a range of rows.
-		// A run from or to a line of a code block takes that block whole too.
-		counted := map[int]bool{}
-		for _, line := range c.lines[start : end+1] {
-			if line.block > 0 && !counted[line.block] {
-				counted[line.block] = true
-				run.blocks++
-			}
-		}
-		run.rows = last.rows[len(last.rows)-1] - first.rows[0] + 1
-	}
-	return run, true
-}
-
-func (c stepCursor) inSelection(i int) bool {
-	if c.sel < 0 {
-		return i == c.cursor
-	}
-	lo, hi := c.sel, c.cursor
-	if lo > hi {
-		lo, hi = hi, lo
-	}
-	return i >= lo && i <= hi
 }
 
 var (
@@ -689,7 +305,7 @@ func renderStep(in paneInputs) string {
 
 	// Every Acknowledgement is a stop, so an empty pane means no Acknowledgements
 	// and no code that could be read.
-	if len(cur.lines) == 0 {
+	if len(cur.Rows()) == 0 {
 		fmt.Fprint(&b, "\n"+dimSt.Render("no readable code in this Step")+"\n")
 		for _, e := range step.Excerpts {
 			if e.Problem != "" {
@@ -913,7 +529,7 @@ type stepPane struct {
 // the pane, which ↓ and ↑ then page through; and if so how tall it is and how
 // many of its rows a page shows, below the headers that stay on screen.
 func (p stepPane) tallBlock(cur stepCursor) (height, page int, tall bool) {
-	if cur.lines[cur.cursor].block == 0 {
+	if cur.Current().Block == 0 {
 		return 0, 0, false
 	}
 	height = p.curLast - p.curFirst + 1
@@ -971,7 +587,7 @@ func (in paneInputs) layout(header string) stepPane {
 
 	curFirst, curLast := -1, -1
 	for ri, row := range rows {
-		if row.line == cur.cursor {
+		if row.line == cur.At() {
 			if curFirst < 0 {
 				curFirst = ri
 			}
@@ -1043,7 +659,7 @@ func stickyHeaders(row paneRow) []string {
 func countLines(cur stepCursor, rows []paneRow) int {
 	seen := map[int]bool{}
 	for _, row := range rows {
-		if row.line >= 0 && !cur.lines[row.line].kind.passedOver() {
+		if row.line >= 0 && !cur.Rows()[row.line].Kind.PassedOver() {
 			seen[row.line] = true
 		}
 	}
@@ -1058,8 +674,8 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 	var rows []paneRow
 	// Every block's line range is padded to the widest, so its text lines up.
 	labelWidth := 0
-	for _, line := range cur.lines {
-		if line.block > 0 {
+	for _, line := range cur.Rows() {
+		if line.Block > 0 {
 			labelWidth = max(labelWidth, ansi.StringWidth(blockLabel(line, cur.excerptOf(step, line))))
 		}
 	}
@@ -1072,15 +688,15 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 	// A Document's file header names the heading path of the row it stands
 	// over, so it changes within an Excerpt as the rows pass a heading.
 	label, headerPath := "", []string(nil)
-	headerOver := func(line codeLine) {
-		if !slices.Equal(line.path, headerPath) {
-			headerPath = line.path
+	headerOver := func(line cursor.Row) {
+		if !slices.Equal(line.Path, headerPath) {
+			headerPath = line.Path
 			fileHeader = dimSt.Render(fileHeaderText(label, headerPath, width))
 		}
 	}
 	// A Mermaid diagram is headed by a row saying its drawing is in the browser.
-	hint := func(line codeLine) {
-		if line.diagramHint {
+	hint := func(line cursor.Row) {
+		if line.DiagramHint {
 			decor(diagramHint(width), fileHeader, ackHeader)
 		}
 	}
@@ -1091,19 +707,19 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 		repository, file string
 	}
 	warned := map[expandedFile]bool{}
-	for i, line := range cur.lines {
-		if line.kind == kindStop {
-			ack := step.Acknowledgements[line.ack]
+	for i, line := range cur.Rows() {
+		if line.Kind == cursor.Stop {
+			ack := step.Acknowledgements[line.Ack]
 			commentCount := 0
-			if line.ack < len(in.ackCommentCounts) {
-				commentCount = in.ackCommentCounts[line.ack]
+			if line.Ack < len(in.ackCommentCounts) {
+				commentCount = in.ackCommentCounts[line.Ack]
 			}
 			header, truncated := acknowledgementHeader(ack, commentCount, width)
 			ackHeader, fileHeader = header, ""
-			lastAck, lastExcerpt = line.ack, -1
+			lastAck, lastExcerpt = line.Ack, -1
 			decor("", "", "")
 			caret := "  "
-			if i == cur.cursor {
+			if i == cur.At() {
 				caret = caretSt.Render("▸ ")
 			}
 			rows = append(rows, paneRow{text: caret + header, line: i, ackHeader: header, isAckHeader: true})
@@ -1114,7 +730,7 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 					decor(dimSt.Render(row), "", header)
 				}
 			}
-			if !cur.isExpanded(line.ack) {
+			if !cur.IsExpanded(line.Ack) {
 				for _, row := range manifestRows(ack, showRepo) {
 					decor(row, "", header)
 				}
@@ -1122,22 +738,22 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 			continue
 		}
 
-		if line.ack < 0 {
+		if line.Ack < 0 {
 			ackHeader = ""
 		}
-		if line.ack != lastAck || line.excerpt != lastExcerpt {
+		if line.Ack != lastAck || line.Excerpt != lastExcerpt {
 			e := cur.excerptOf(step, line)
 			// No side in the header: a new-side Excerpt renders as a unified diff, so
 			// the -/+ signs carry before/after per line, not the file header.
-			label, headerPath = fileLabel(e.Repository, e.File, showRepo), line.path
+			label, headerPath = fileLabel(e.Repository, e.File, showRepo), line.Path
 			fileHeader = dimSt.Render(fileHeaderText(label, headerPath, width))
 			decor("", "", ackHeader)
 			rows = append(rows, paneRow{text: fileHeader, line: -1, fileHeader: fileHeader, isFileHeader: true, ackHeader: ackHeader})
-			lastAck, lastExcerpt = line.ack, line.excerpt
+			lastAck, lastExcerpt = line.Ack, line.Excerpt
 			// A narrated Step warns in its header; an expansion is opened deep in
 			// the pane, so its warning goes with the code it is about.
-			key := expandedFile{line.ack, e.Repository, e.File}
-			if line.ack >= 0 && e.ChangedOnDisk && !warned[key] {
+			key := expandedFile{line.Ack, e.Repository, e.File}
+			if line.Ack >= 0 && e.ChangedOnDisk && !warned[key] {
 				warned[key] = true
 				for _, row := range strings.Split(wrapIndented("    ", postedVersionWarning(fileLabel(e.Repository, e.File, showRepo)), width), "\n") {
 					decor(warnSt.Render(row), fileHeader, ackHeader)
@@ -1145,10 +761,10 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 			}
 		}
 
-		if line.kind.passedOver() {
+		if line.Kind.PassedOver() {
 			hint(line)
-			note := line.text
-			if line.kind == kindNote {
+			note := line.Text
+			if line.Kind == cursor.Note {
 				note = expansionNote(cur.excerptOf(step, line))
 			}
 			rows = append(rows, paneRow{
@@ -1158,11 +774,11 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 			continue
 		}
 		excerpt := cur.excerptOf(step, line)
-		if line.block > 0 {
+		if line.Block > 0 {
 			// Blocks stand apart where the source sets them apart, with a blank line.
 			if i > 0 {
-				prev := cur.lines[i-1]
-				if prev.block > 0 && prev.sameExcerpt(line) && line.rows[0] > prev.rows[len(prev.rows)-1]+1 {
+				prev := cur.Rows()[i-1]
+				if prev.Block > 0 && prev.SameExcerpt(line) && line.Rows[0] > prev.Rows[len(prev.Rows)-1]+1 {
 					decor("", fileHeader, ackHeader)
 				}
 			}
@@ -1175,9 +791,9 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 		}
 		headerOver(line)
 		hint(line)
-		hasComment := commented[commentKey(excerpt.Repository, excerpt.File, line.side, line.number)]
+		hasComment := commented[commentKey(excerpt.Repository, excerpt.File, line.Side, line.Number)]
 		draw := codeRows
-		if cur.source && len(excerpt.Blocks) > 0 {
+		if cur.Source() && len(excerpt.Blocks) > 0 {
 			draw = sourceRows
 		}
 		for _, text := range draw(cur, i, hasComment, width, wrapCap, in.wrapAll) {
@@ -1188,9 +804,9 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 }
 
 // blockCommented reports whether a Comment covers any row of a block.
-func blockCommented(excerpt daemon.ExcerptWire, line codeLine, commented map[string]bool) bool {
+func blockCommented(excerpt daemon.ExcerptWire, line cursor.Row, commented map[string]bool) bool {
 	for _, ref := range blockRefs(line, excerpt) {
-		if commented[commentKey(excerpt.Repository, excerpt.File, ref.side, ref.line)] {
+		if commented[commentKey(excerpt.Repository, excerpt.File, ref.Side, ref.Line)] {
 			return true
 		}
 	}
@@ -1207,11 +823,11 @@ func blockCommented(excerpt daemon.ExcerptWire, line codeLine, commented map[str
 // signal keeps its own channel, so they compose: a Comment is the foreground, the
 // cursor is bold, and a selection's blue replaces every tint while it lasts.
 func codeRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrapAll bool) []string {
-	line := cur.lines[i]
+	line := cur.Rows()[i]
 	sign := " "
-	if line.changed {
+	if line.Changed {
 		sign = "+"
-		if present.RemovedSide(line.side) {
+		if present.RemovedSide(line.Side) {
 			sign = "-"
 		}
 	}
@@ -1219,16 +835,16 @@ func codeRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrapAl
 	if hasComment {
 		note = "✎"
 	}
-	runes, changedRunes := expandTabs(line.text, line.emphasis) // tabs display wider than one cell
-	gutter := fmt.Sprintf("%s%s %5d │ ", note, sign, line.number)
-	isCursor := i == cur.cursor
+	runes, changedRunes := expandTabs(line.Text, line.Emphasis) // tabs display wider than one cell
+	gutter := fmt.Sprintf("%s%s %5d │ ", note, sign, line.Number)
+	isCursor := i == cur.At()
 	room := width - 2 // leave room for the caret
 	rows := wrapLine(runes, gutter, room, wrapCap, isCursor || wrapAll)
 
 	// The caret marks only the first row; cursor, Comment, tint and selection
 	// styling span every row so the wrapped line reads as one unit.
-	selected := cur.sel >= 0 && cur.inSelection(i)
-	base := rowStyle(hasComment, isCursor, !line.changed)
+	selected := cur.Selecting() && cur.InSelection(i)
+	base := rowStyle(hasComment, isCursor, !line.Changed)
 	tint, emphasis, signColour := tintsFor(line)
 	out := make([]string, 0, len(rows))
 	for ri, row := range rows {
@@ -1240,7 +856,7 @@ func codeRows(cur stepCursor, i int, hasComment bool, width, wrapCap int, wrapAl
 			out = append(out, caret+selSt.Render(row.prefix+row.chunk))
 			continue
 		}
-		if !line.changed {
+		if !line.Changed {
 			out = append(out, caret+base.Render(row.prefix+row.chunk))
 			continue
 		}
@@ -1372,8 +988,8 @@ func useColours(background config.TerminalBackground, diff config.DiffColours) {
 // tintsFor is a changed line's row tint, the stronger tint for the words that
 // changed in it, and the colour of its sign — each decided by the one question
 // of whether the row is a removal.
-func tintsFor(line codeLine) (lipgloss.AdaptiveColor, lipgloss.AdaptiveColor, lipgloss.AdaptiveColor) {
-	if present.RemovedSide(line.side) {
+func tintsFor(line cursor.Row) (lipgloss.AdaptiveColor, lipgloss.AdaptiveColor, lipgloss.AdaptiveColor) {
+	if present.RemovedSide(line.Side) {
 		return delTint, delEmphasis, delColour
 	}
 	return addTint, addEmphasis, addColour
@@ -1557,7 +1173,7 @@ func parenthetical(s, fallback string) string {
 }
 
 // composeAnchor asks the daemon for the paste-ready Anchor text of a selection.
-func (c client) composeAnchor(run selectedRun) (string, bool) {
+func (c client) composeAnchor(run cursor.Run) (string, bool) {
 	body, err := json.Marshal(anchorBody(run))
 	if err != nil {
 		return "", false

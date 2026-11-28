@@ -141,7 +141,7 @@ func TestAPreviousRoundRowIsDrawnAsARemoval(t *testing.T) {
 func TestSwitchingTheComparisonLaysTheStepOutAgain(t *testing.T) {
 	m := stepModel(t, documentStep(retries()))
 	m.view.Round, m.view.PreviousRound = 2, 1
-	m.cursor.cursor = len(m.cursor.lines) - 1
+	m.cursor.place(len(m.cursor.Rows()) - 1)
 	since := *m.view
 	since.SincePreviousRound = true
 	since.Step = documentStep(documentExcerpt("docs/retries.md", heading(1, "Retries")))
@@ -150,7 +150,7 @@ func TestSwitchingTheComparisonLaysTheStepOutAgain(t *testing.T) {
 	after := updated.(model)
 
 	_ = drawnStep(after) // drawn from the old cursor, this indexed past the Step's rows
-	if after.cursor.cursor >= len(after.cursor.lines) {
-		t.Errorf("expected the cursor on a row of the Step as now drawn, got %d of %d", after.cursor.cursor, len(after.cursor.lines))
+	if after.cursor.At() >= len(after.cursor.Rows()) {
+		t.Errorf("expected the cursor on a row of the Step as now drawn, got %d of %d", after.cursor.At(), len(after.cursor.Rows()))
 	}
 }

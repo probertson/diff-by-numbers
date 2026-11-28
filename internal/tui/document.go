@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 	"github.com/probertson/diff-by-numbers/internal/present"
 )
@@ -550,9 +551,9 @@ func renderDocRow(row docRow, heading, dim bool) string {
 
 // blockLines is every row of a block stop, in order. An edited block's rows
 // include the lines its edit replaced, on the other side.
-func blockLines(line codeLine, excerpt daemon.ExcerptWire) []daemon.LineWire {
-	rows := make([]daemon.LineWire, 0, len(line.rows))
-	for _, r := range line.rows {
+func blockLines(line cursor.Row, excerpt daemon.ExcerptWire) []daemon.LineWire {
+	rows := make([]daemon.LineWire, 0, len(line.Rows))
+	for _, r := range line.Rows {
 		rows = append(rows, excerpt.Lines[r])
 	}
 	return rows
@@ -560,8 +561,8 @@ func blockLines(line codeLine, excerpt daemon.ExcerptWire) []daemon.LineWire {
 
 // ownLines is the rows of a block stop on the block's own side, in order: not
 // the lines an edit replaced, whose struck words its own rows carry.
-func ownLines(line codeLine, excerpt daemon.ExcerptWire) []daemon.LineWire {
-	side := excerpt.Blocks[line.block-1].Side
+func ownLines(line cursor.Row, excerpt daemon.ExcerptWire) []daemon.LineWire {
+	side := excerpt.Blocks[line.Block-1].Side
 	var own []daemon.LineWire
 	for _, row := range blockLines(line, excerpt) {
 		if lineSide(row, excerpt) == side {
@@ -573,17 +574,17 @@ func ownLines(line codeLine, excerpt daemon.ExcerptWire) []daemon.LineWire {
 
 // blockRefs is where each row of a block stop is, on either side: what a
 // Comment on the block may cover.
-func blockRefs(line codeLine, excerpt daemon.ExcerptWire) []rowRef {
-	var refs []rowRef
+func blockRefs(line cursor.Row, excerpt daemon.ExcerptWire) []cursor.RowRef {
+	var refs []cursor.RowRef
 	for _, row := range blockLines(line, excerpt) {
-		refs = append(refs, rowRef{side: lineSide(row, excerpt), line: row.Number})
+		refs = append(refs, cursor.RowRef{Side: lineSide(row, excerpt), Line: row.Number})
 	}
 	return refs
 }
 
 // blockLabel is the source line range a block stop's rows span on the block's
 // own side.
-func blockLabel(line codeLine, excerpt daemon.ExcerptWire) string {
+func blockLabel(line cursor.Row, excerpt daemon.ExcerptWire) string {
 	own := ownLines(line, excerpt)
 	if len(own) == 0 {
 		return present.LineRange(0, 0)
@@ -595,8 +596,8 @@ func blockLabel(line codeLine, excerpt daemon.ExcerptWire) string {
 // an edited block's as its edit kept, struck and added them; a removed block's
 // struck whole; any other's, and any line the Excerpt was widened by, as they
 // stand.
-func sourceOf(line codeLine, excerpt daemon.ExcerptWire) blockSource {
-	block := excerpt.Blocks[line.block-1]
+func sourceOf(line cursor.Row, excerpt daemon.ExcerptWire) blockSource {
+	block := excerpt.Blocks[line.Block-1]
 	src := blockSource{plain: excerpt.Plain}
 	for _, row := range ownLines(line, excerpt) {
 		pieces := plainLine(row.Text)
@@ -635,10 +636,10 @@ var treatmentSigns = map[blockTreatment]struct {
 // what is dim and what changed.
 func (in paneInputs) blockRows(i int, excerpt daemon.ExcerptWire, hasComment bool, labelWidth int) []string {
 	cur, width := in.cur, in.width
-	line := cur.lines[i]
-	block := excerpt.Blocks[line.block-1]
-	isCursor := i == cur.cursor
-	selected := cur.sel >= 0 && cur.inSelection(i)
+	line := cur.Rows()[i]
+	block := excerpt.Blocks[line.Block-1]
+	isCursor := i == cur.At()
+	selected := cur.Selecting() && cur.InSelection(i)
 
 	sign, signColour := " ", lipgloss.TerminalColor(docGreen)
 	if s, ok := treatmentSigns[blockTreatment(block.Treatment)]; ok {
