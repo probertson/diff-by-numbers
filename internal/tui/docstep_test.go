@@ -708,7 +708,7 @@ func TestDownPagesThroughABlockTallerThanThePaneBeforeMovingOn(t *testing.T) {
 	pages := []string{drawnStep(m)}
 	for len(pages) < 20 {
 		m = press(m, "down")
-		if m.cursor.cursor != 0 {
+		if m.cursor.At() != 0 {
 			break
 		}
 		pages = append(pages, drawnStep(m))
@@ -726,7 +726,7 @@ func TestDownPagesThroughABlockTallerThanThePaneBeforeMovingOn(t *testing.T) {
 	if end := pages[len(pages)-1]; !strings.Contains(end, "closing") {
 		t.Errorf("expected the block's end on screen before the cursor moved on:\n%s", end)
 	}
-	if m.cursor.cursor != 1 {
+	if m.cursor.At() != 1 {
 		t.Errorf("expected ↓ at the block's end to move to the next block")
 	}
 }
@@ -747,7 +747,7 @@ func TestUpPagesBackThroughATallBlockFromItsEnd(t *testing.T) {
 	if strings.Contains(pagedBack, "closing") {
 		t.Errorf("expected the next ↑ to page back through the block:\n%s", pagedBack)
 	}
-	if m.cursor.cursor != 0 {
+	if m.cursor.At() != 0 {
 		t.Errorf("expected the cursor to stay on the tall block while paging")
 	}
 }

@@ -301,7 +301,7 @@ func TestSwitchingViewsDropsASelection(t *testing.T) {
 
 	m = press(m, "s")
 
-	if m.cursor.sel >= 0 {
+	if m.cursor.Selecting() {
 		t.Error("expected the selection dropped: its stops are not the new view's")
 	}
 }

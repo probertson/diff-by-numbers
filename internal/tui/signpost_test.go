@@ -27,29 +27,6 @@ func signpostStep() *daemon.StepWire {
 	}
 }
 
-func TestTheCursorDoesNotOpenOnASignpost(t *testing.T) {
-	cur := newStepCursor(signpostStep(), nil, false)
-
-	if !cur.onCode() {
-		t.Errorf("expected the cursor to open on code, got kind %v", cur.lines[cur.cursor].kind)
-	}
-	if cur.lines[cur.cursor].number != 4 {
-		t.Errorf("expected the cursor on the first code row, got line %d", cur.lines[cur.cursor].number)
-	}
-}
-
-func TestTheCursorPassesOverASignpostGoingBack(t *testing.T) {
-	cur := newStepCursor(signpostStep(), nil, false)
-	cur.move(1) // onto code line 5
-
-	cur.move(-1)
-	cur.move(-1)
-
-	if !cur.onCode() {
-		t.Errorf("expected the cursor to stay on code, got kind %v", cur.lines[cur.cursor].kind)
-	}
-}
-
 func TestASignpostIsDrawnAsItsOwnText(t *testing.T) {
 	cur := newStepCursor(signpostStep(), nil, false)
 

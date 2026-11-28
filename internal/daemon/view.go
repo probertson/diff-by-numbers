@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/intraline"
 	"github.com/probertson/diff-by-numbers/internal/review"
 )
@@ -199,6 +200,39 @@ type StepWire struct {
 	// Chapter is the Chapter the Step is in, numbered from 1, or 0 in a Round
 	// without Chapters.
 	Chapter int `json:"chapter,omitempty"`
+}
+
+// CursorStep is the Step as the cursor reads it, which the TUI and the daemon
+// both move over.
+func (s StepWire) CursorStep() cursor.Step {
+	step := cursor.Step{Acknowledgements: len(s.Acknowledgements)}
+	for _, excerpt := range s.Excerpts {
+		step.Excerpts = append(step.Excerpts, excerpt.CursorExcerpt())
+	}
+	return step
+}
+
+// CursorExcerpt is the Excerpt as the cursor reads it, each row's side given:
+// a row that carries none is on the Excerpt's.
+func (e ExcerptWire) CursorExcerpt() cursor.Excerpt {
+	excerpt := cursor.Excerpt{DiagramFile: e.DiagramFile != nil}
+	for _, line := range e.Lines {
+		side := line.Side
+		if side == "" {
+			side = e.Side
+		}
+		excerpt.Lines = append(excerpt.Lines, cursor.Line{
+			Number: line.Number, Side: side, Text: line.Text, Changed: line.Changed,
+			Signpost: line.Signpost, Emphasis: line.Emphasis, Block: line.Block, Path: line.Path,
+		})
+	}
+	for _, block := range e.Blocks {
+		excerpt.Blocks = append(excerpt.Blocks, cursor.Block{
+			Side: block.Side, Path: block.Path,
+			Code: block.Kind == string(review.BlockCode), Diagram: block.Diagram != nil,
+		})
+	}
+	return excerpt
 }
 
 // ChapterWire is one Chapter of the Round on screen, with the Steps it holds

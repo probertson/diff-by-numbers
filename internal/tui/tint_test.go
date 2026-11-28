@@ -55,7 +55,7 @@ func tintStep() *daemon.StepWire {
 func drawn(t *testing.T, i int, commented bool, adjust func(*stepCursor)) string {
 	t.Helper()
 	cur := newStepCursor(tintStep(), nil, false)
-	cur.cursor = 2
+	cur.place(2)
 	if adjust != nil {
 		adjust(&cur)
 	}
@@ -93,7 +93,7 @@ func TestAChangedRowIsTintedAndOnlyItsChangedWordsAreEmphasised(t *testing.T) {
 func TestContextHasNoTint(t *testing.T) {
 	inColour(t)
 
-	context := drawn(t, 2, false, func(c *stepCursor) { c.cursor = 0 })
+	context := drawn(t, 2, false, func(c *stepCursor) { c.place(0) })
 
 	if strings.Contains(context, "48;2;") {
 		t.Errorf("expected context with no background at all: %q", context)
@@ -104,7 +104,7 @@ func TestACommentAndTheCursorKeepTheirOwnChannelsOnATintedRow(t *testing.T) {
 	inColour(t)
 
 	commented := drawn(t, 1, true, nil)
-	underCursor := drawn(t, 1, false, func(c *stepCursor) { c.cursor = 1 })
+	underCursor := drawn(t, 1, false, func(c *stepCursor) { c.place(1) })
 
 	if !sgrBefore(commented, "retry", commentSGR) || !sgrBefore(commented, "retry", addTintSGR) {
 		t.Errorf("expected a Comment's foreground over the tint: %q", commented)
@@ -117,7 +117,7 @@ func TestACommentAndTheCursorKeepTheirOwnChannelsOnATintedRow(t *testing.T) {
 func TestASelectionOverridesTheTint(t *testing.T) {
 	inColour(t)
 
-	selected := drawn(t, 1, false, func(c *stepCursor) { c.cursor, c.sel = 1, 1 })
+	selected := drawn(t, 1, false, func(c *stepCursor) { c.place(1); c.ToggleSelect() })
 
 	if !sgrBefore(selected, "retry", selectedSGR) || strings.Contains(selected, addTintSGR) || strings.Contains(selected, addEmphSGR) {
 		t.Errorf("expected the selection's blue in place of every tint: %q", selected)
@@ -164,11 +164,14 @@ func TestAChangedRowTooNarrowForItsCodeIsTintedPlain(t *testing.T) {
 	// Emphasis at the very start of the code, where offsets into the code
 	// would land on the gutter instead if the two were run together.
 	step := &daemon.StepWire{Name: "s", Explanation: "e", Excerpts: []daemon.ExcerptWire{{
-		File: "f.go", Side: "new", FirstLine: 1, LastLine: 1,
-		Lines: []daemon.LineWire{{Number: 1, Side: "new", Text: "retry(transport, 5)", Changed: true, Emphasis: [][2]int{{0, 5}}}},
+		File: "f.go", Side: "new", FirstLine: 1, LastLine: 2,
+		Lines: []daemon.LineWire{
+			{Number: 1, Side: "new", Text: "retry(transport, 5)", Changed: true, Emphasis: [][2]int{{0, 5}}},
+			{Number: 2, Side: "new", Text: "context"},
+		},
 	}}}
 	cur := newStepCursor(step, nil, false)
-	cur.cursor = -1
+	cur.place(1) // away from the row under test
 
 	row := strings.Join(codeRows(cur, 0, false, 12, 4, false), "")
 
@@ -180,12 +183,15 @@ func TestAChangedRowTooNarrowForItsCodeIsTintedPlain(t *testing.T) {
 func TestTheEllipsisOfAClippedRowIsNeverEmphasised(t *testing.T) {
 	inColour(t)
 	step := &daemon.StepWire{Name: "s", Explanation: "e", Excerpts: []daemon.ExcerptWire{{
-		File: "f.go", Side: "new", FirstLine: 1, LastLine: 1,
+		File: "f.go", Side: "new", FirstLine: 1, LastLine: 2,
 		// The emphasised word starts exactly where a 30-cell row is clipped.
-		Lines: []daemon.LineWire{{Number: 1, Side: "new", Text: "abcdefghijklmnopq CHANGED", Changed: true, Emphasis: [][2]int{{18, 25}}}},
+		Lines: []daemon.LineWire{
+			{Number: 1, Side: "new", Text: "abcdefghijklmnopq CHANGED", Changed: true, Emphasis: [][2]int{{18, 25}}},
+			{Number: 2, Side: "new", Text: "context"},
+		},
 	}}}
 	cur := newStepCursor(step, nil, false)
-	cur.cursor = -1
+	cur.place(1) // away from the row under test
 
 	row := strings.Join(codeRows(cur, 0, false, 32, 4, false), "")
 

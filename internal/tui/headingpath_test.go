@@ -275,8 +275,8 @@ func TestTheCursorNeverLandsOnTheHeader(t *testing.T) {
 	if got := cursorText(t, m); !strings.Contains(got, "limit one") {
 		t.Errorf("expected ↑ to stay on the first block, not the header, got %q", got)
 	}
-	for _, line := range m.cursor.lines {
-		if strings.Contains(line.text, "›") {
+	for _, line := range m.cursor.Rows() {
+		if strings.Contains(line.Text, "›") {
 			t.Errorf("expected no cursor stop on the header, got %+v", line)
 		}
 	}
@@ -329,11 +329,11 @@ func TestTheStuckHeaderCannotBeSelectedCopiedOrAnchored(t *testing.T) {
 func headerOverCursor(t *testing.T, m model) string {
 	t.Helper()
 	for _, row := range m.pane().rows {
-		if row.line == m.cursor.cursor {
+		if row.line == m.cursor.At() {
 			return strings.TrimPrefix(ansi.Strip(row.fileHeader), "── ")
 		}
 	}
-	t.Fatalf("expected a row drawn for the cursor %d", m.cursor.cursor)
+	t.Fatalf("expected a row drawn for the cursor %d", m.cursor.At())
 	return ""
 }
 
@@ -360,24 +360,24 @@ func TestTheHeaderAndAnAnchorNameTheSamePathOnEveryRow(t *testing.T) {
 	source := press(formatted, "s")
 
 	for _, view := range []model{formatted, source} {
-		for i, line := range view.cursor.lines {
+		for i, line := range view.cursor.Rows() {
 			at := view
-			at.cursor.cursor = i
+			at.cursor.place(i)
 
 			header, anchor := headerOverCursor(t, at), press(at, "c").pendingCode
 
 			if got := anchoredPath(anchor); got != header {
 				t.Errorf("expected an Anchor on %q (source view %v) to name the header's %q, got %q",
-					line.text, view.cursor.source, header, got)
+					line.Text, view.cursor.Source(), header, got)
 			}
 		}
 	}
 	// The blank line between the edited paragraph's replaced row and the
 	// removed paragraph reads with the old text around it.
-	for i, line := range source.cursor.lines {
-		if line.side == "old" && line.number == 6 {
+	for i, line := range source.cursor.Rows() {
+		if line.Side == "old" && line.Number == 6 {
 			at := source
-			at.cursor.cursor = i
+			at.cursor.place(i)
 			if got, want := headerOverCursor(t, at), "retries.md › Retries › Limits"; got != want {
 				t.Errorf("expected the header %q over the blank line among the old rows, got %q", want, got)
 			}

@@ -81,7 +81,7 @@ func TestTogglingBackRestoresTheCursorLineOnlyWrap(t *testing.T) {
 func TestWrappingEveryLineKeepsTheCursorLineOnScreen(t *testing.T) {
 	step := tallStep() // 40 lines, more than fits
 	cur := newStepCursor(step, nil, false)
-	cur.cursor = 30
+	cur.place(30)
 
 	out := renderStep(paneInputs{step: step, cur: cur, width: 80, height: 20, wrapAll: true})
 
@@ -132,8 +132,8 @@ func TestTheStepPaneSurvivesAPaneTooShortForItsHeaders(t *testing.T) {
 	for _, wrapAll := range []bool{false, true} {
 		for width := 24; width <= 60; width += 4 {
 			for height := 5; height <= 14; height++ {
-				for i := range cur.lines {
-					cur.cursor = i
+				for i := range cur.Rows() {
+					cur.place(i)
 
 					out := renderStep(paneInputs{step: step, cur: cur, width: width, height: height, wrapAll: wrapAll})
 
@@ -151,8 +151,8 @@ func TestWrappingEveryLineStillMovesTheCursorBySourceLine(t *testing.T) {
 
 	moved := press(m, "down")
 
-	if moved.cursor.cursor != 1 {
-		t.Errorf("↑/↓ move by source line, not by wrapped row, got index %d", moved.cursor.cursor)
+	if moved.cursor.At() != 1 {
+		t.Errorf("↑/↓ move by source line, not by wrapped row, got index %d", moved.cursor.At())
 	}
 }
 
@@ -160,15 +160,15 @@ func TestSelectingAcrossWrappedLinesAnchorsTheSourceLines(t *testing.T) {
 	m := press(press(stepModel(t, twoLongLines()), "w"), " ") // start selecting on the removal
 
 	extended, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftDown})
-	run, ok := extended.(model).cursor.selection()
+	run, ok := extended.(model).cursor.Selection()
 
 	if !ok {
 		t.Fatal("a selection over two wrapped lines should still anchor")
 	}
-	if run.rows != 2 {
-		t.Errorf("a selection is counted in source lines, not wrapped rows, got %d", run.rows)
+	if run.Rows != 2 {
+		t.Errorf("a selection is counted in source lines, not wrapped rows, got %d", run.Rows)
 	}
-	if run.start.side != "old" || run.end.side != "new" {
+	if run.Start.Side != "old" || run.End.Side != "new" {
 		t.Errorf("the selection should span the removal and its replacement, got %+v", run)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/present"
 )
 
@@ -110,11 +111,11 @@ var handlers = map[present.ActionID]handler{
 		return m, nil
 	}),
 	present.Select: onCode(func(m model) (tea.Model, tea.Cmd) {
-		m.cursor.toggleSelect()
+		m.cursor.ToggleSelect()
 		return m, nil
 	}),
 	present.StopSelecting: stepOnly(func(m model) (tea.Model, tea.Cmd) {
-		m.cursor.sel = -1
+		m.cursor.ClearSelection()
 		return m, nil
 	}),
 	present.Wrap: stepOnly(func(m model) (tea.Model, tea.Cmd) {
@@ -128,11 +129,11 @@ var handlers = map[present.ActionID]handler{
 		return m, nil
 	}),
 	present.Expand: stepOnly(func(m model) (tea.Model, tea.Cmd) {
-		if len(m.cursor.lines) == 0 {
+		if len(m.cursor.Rows()) == 0 {
 			m.status = "nothing to expand on this Step"
 			return m, nil
 		}
-		m.cursor.sel = -1
+		m.cursor.ClearSelection()
 		m.toggleAcknowledgement()
 		return m, nil
 	}),
@@ -285,7 +286,7 @@ func stepOnly(take func(m model) (tea.Model, tea.Cmd)) handler {
 // stop, and nothing on a Step with no readable code.
 func onCode(take func(m model) (tea.Model, tea.Cmd)) handler {
 	return stepOnly(func(m model) (tea.Model, tea.Cmd) {
-		if !m.cursor.onCode() {
+		if !m.cursor.OnCode() {
 			m.status = m.noInteractionHint()
 			return m, nil
 		}
@@ -335,11 +336,11 @@ func (m model) move(press keyPress, by int) (tea.Model, tea.Cmd) {
 		if m.pageBlock(by) {
 			return m, nil
 		}
-		was := m.cursor.cursor
+		was := m.cursor.At()
 		m.noteBoundary(m.cursor.move(by))
 		// Coming up into a block taller than the pane lands on its end, which
 		// is the part of it nearest where the Reviewer was reading.
-		if height, page, tall := m.tallBlock(); by < 0 && tall && m.cursor.cursor != was {
+		if height, page, tall := m.tallBlock(); by < 0 && tall && m.cursor.At() != was {
 			m.cursor.scroll = height - page
 		}
 	}
@@ -426,7 +427,7 @@ func commentOnSelection(m model) (tea.Model, tea.Cmd) {
 		m.status = "review is handed off — press r to resume before commenting"
 		return m, nil
 	}
-	run, ok := m.cursor.selection()
+	run, ok := m.cursor.Selection()
 	if !ok {
 		m.status = oneExcerptStatus
 		return m, nil
@@ -454,7 +455,7 @@ func saveNote(m model, _ keyPress) (tea.Model, tea.Cmd) {
 	m.editingID = 0
 	m.reraisingID = 0
 	m.writing = noteEditor{}
-	m.cursor.sel = -1
+	m.cursor.ClearSelection()
 	m.mode = m.noteReturn
 	m.note.Blur()
 	return m, m.refresh()
@@ -509,15 +510,15 @@ func (m model) actionContext() present.Context {
 		c.Steps, c.Chapters = m.view.StepCount, len(m.view.Chapters)
 		c.PreviousRound, c.SincePreviousRound = m.view.PreviousRound, m.view.SincePreviousRound
 	}
-	if m.inStep() && len(m.cursor.lines) > 0 {
-		line := m.cursor.lines[m.cursor.cursor]
+	if m.inStep() && len(m.cursor.Rows()) > 0 {
+		line := m.cursor.Current()
 		_, commented := m.commentAtCursor()
 		c.Lines = true
-		c.Selecting = m.cursor.sel >= 0
-		c.OnCode = line.kind == kindCode
+		c.Selecting = m.cursor.Selecting()
+		c.OnCode = line.Kind == cursor.Code
 		c.CommentHere = commented
-		c.OnAcknowledgement = line.ack >= 0
-		c.Expanded = line.ack >= 0 && m.cursor.isExpanded(line.ack)
+		c.OnAcknowledgement = line.Ack >= 0
+		c.Expanded = line.Ack >= 0 && m.cursor.IsExpanded(line.Ack)
 		c.Document = m.showsDocument()
 	}
 	return c

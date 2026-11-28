@@ -86,7 +86,7 @@ func reraiseEditor() noteEditor {
 // or how many lines it covers while the Anchor could not be composed.
 func anchorContext(m model, width int) []string {
 	if m.pendingCode == "" {
-		return []string{dimSt.Render(pluralize(m.pendingSel.rows, "line"))}
+		return []string{dimSt.Render(pluralize(m.pendingSel.Rows, "line"))}
 	}
 	return renderAnchorRows(m.pendingCode, width)
 }
