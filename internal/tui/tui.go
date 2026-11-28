@@ -1117,11 +1117,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeInbox {
 			return m.inboxKey(key)
 		}
-		if key == "i" && m.openReview != "" && m.mode != modeNote {
-			// Setting a review aside is not handing it off: it keeps its place,
-			// its Comments and its Steps seen, and the Reviewer comes back to
-			// exactly this.
-			return m.toInbox(), nil
+		press := keyPress{screen: m.actionScreen(), key: key, msg: msg}
+		action, isAction := present.ActionFor(press.screen, key)
+		if isAction && action.ID == present.Inbox {
+			return handlers[present.Inbox](m, press)
 		}
 
 		if m.confirmingQuit {
@@ -1143,10 +1142,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// The page is opened from any screen of an open review, except where p
 		// is text being typed or an armed y/n is waiting for its answer.
-		if key == "p" && m.mode != modeNote && !m.confirmingDelete {
-			if _, ok := m.pageURL(); ok {
-				return m.openPage(), nil
-			}
+		if isAction && action.ID == present.OpenPage && !m.confirmingDelete {
+			return handlers[present.OpenPage](m, press)
 		}
 
 		switch m.mode {
@@ -1170,191 +1167,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// own keys go, so the next key takes it back: left up, it would hide
 		// them for as long as the Reviewer moves around.
 		m.status = ""
-
-		switch key {
-		case "ctrl+c":
-			return m, tea.Quit
-		case "q":
-			return m.quit()
-		case "enter", "right":
-			// Advancing past the last Step lands on the conclusion screen — the
-			// pre-finish bookend to the Overview — rather than silently no-opping.
-			// It is TUI-only: the daemon stays at the last Step.
-			if m.inStep() && m.view.Position == m.view.StepCount {
-				m.mode = modeConclusion
-				return m, nil
-			}
-			m.client.intent("/advance")
-			return m, m.refresh()
-		case "left":
-			m.client.intent("/back")
-			return m, m.refresh()
-		case "g":
-			m.client.intent("/goto/0")
-			return m, m.refresh()
-		case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-			// The Chapter shortcuts. A digit with no Chapter behind it — past the
-			// last, or in a Round without Chapters — does nothing.
-			if _, ok := m.chapter(int(key[0] - '0')); !ok {
-				return m, nil
-			}
-			m.client.intent("/chapter/" + key)
-			return m, m.refresh()
-		case "r":
-			if m.view != nil && m.view.Finished {
-				m.client.reopen()
-				m.status = "review resumed — add or change anything, then h to hand off again"
-				return m, m.refresh()
-			}
-		case "l", "L":
-			m.openList(modeReview)
-			return m, nil
-		case "b":
-			// What the round is compared with is the whole review's choice, not
-			// one Step's, so it is the daemon's to hold (#57): the rows come
-			// back already shaded.
-			if m.view != nil && m.view.PreviousRound > 0 {
-				m.client.intent("/since-previous")
-				return m, m.refresh()
-			}
-		case "R":
-			if len(m.reRaisableDispositions()) == 0 {
-				// Two different nothings: the agent turned nothing down, or the
-				// Reviewer has already pushed back on everything it did.
-				if len(m.disputable()) == 0 {
-					m.status = "no declined or answered Comments to re-raise"
-				} else {
-					m.status = "every declined or answered Comment is already re-raised"
-				}
-				return m, nil
-			}
-			m.reraiseCursor = 0
-			m.reraiseReturn = modeReview
-			m.mode = modeReraise
-			return m, nil
-		case "h", "H":
-			return m.handOff()
-		case "a":
-			return m.answer()
-		}
-
-		if m.inStep() {
-			// Only a line of code can be selected, commented on or anchored — not an
-			// Acknowledgement's stop, and nothing on a Step with no readable code.
-			interactive := m.cursor.onCode()
-			switch key {
-			case "up", "k":
-				if m.pageBlock(-1) {
-					return m, nil
-				}
-				was := m.cursor.cursor
-				m.noteBoundary(m.cursor.move(-1))
-				// Coming up into a block taller than the pane lands on its end, which
-				// is the part of it nearest where the Reviewer was reading.
-				if height, page, tall := m.tallBlock(); tall && m.cursor.cursor != was {
-					m.cursor.scroll = height - page
-				}
-				return m, nil
-			case "down", "j":
-				if m.pageBlock(1) {
-					return m, nil
-				}
-				m.noteBoundary(m.cursor.move(1))
-				return m, nil
-			case "w":
-				// Wrapping is only how the code is drawn, so the toggle holds for the
-				// whole review rather than this Step, and the cursor does not move.
-				m.wrapAll = !m.wrapAll
-				return m, nil
-			case "s":
-				m.toggleSource()
-				return m, nil
-			case "shift+up":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				m.noteBoundary(m.cursor.extend(-1))
-				return m, nil
-			case "shift+down":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				m.noteBoundary(m.cursor.extend(1))
-				return m, nil
-			case "v", " ":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				m.cursor.toggleSelect()
-				return m, nil
-			case "esc":
-				m.cursor.sel = -1
-				return m, nil
-			case "x":
-				if len(m.cursor.lines) == 0 {
-					m.status = "nothing to expand on this Step"
-					return m, nil
-				}
-				m.cursor.sel = -1
-				m.toggleAcknowledgement()
-				return m, nil
-			case "y":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				return m, m.copyAnchor()
-			case "e":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				if m.view.Finished {
-					m.status = "review is handed off — press r to resume before editing"
-					return m, nil
-				}
-				here := m.commentsAtCursor()
-				switch len(here) {
-				case 0:
-					m.status = "no Comment on this line to edit"
-				case 1:
-					m.editingID = here[0].ID
-					m.pendingCode = here[0].Anchor
-					return m, m.openEditor(m.commentEditor(), here[0].Note, modeReview)
-				default:
-					m.openList(modeReview)
-					m.commentFilter = m.cursorFilter()
-				}
-				return m, nil
-			case "c":
-				if !interactive {
-					m.status = m.noInteractionHint()
-					return m, nil
-				}
-				if m.view.Finished {
-					m.status = "review is handed off — press r to resume before commenting"
-					return m, nil
-				}
-				run, ok := m.cursor.selection()
-				if !ok {
-					m.status = oneExcerptStatus
-					return m, nil
-				}
-				m.editingID = 0 // c always adds a fresh comment, never edits
-				m.pendingSel = run
-				if code, ok := m.client.composeAnchor(run); ok {
-					m.pendingCode = code
-				} else {
-					m.pendingCode = ""
-				}
-				return m, m.openEditor(m.commentEditor(), "", modeReview)
-			}
-			return m, nil
-		}
-
+		return m.act(press)
 	}
 
 	// Only the Overview and a Chapter's intro scroll through the viewport; a
@@ -1395,40 +1208,8 @@ func (m model) updateNote(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil // confirmIgnore lands here — swallowed, still armed
 		}
-		switch key.String() {
-		case "esc":
-			m.editingID = 0
-			m.reraisingID = 0
-			m.writing = noteEditor{}
-			m.mode = m.noteReturn
-			m.note.Blur()
-			return m, nil
-		case "ctrl+d":
-			// Delete only makes sense against an existing Comment; while
-			// composing a new one there is nothing yet to delete.
-			if m.editingID > 0 {
-				m.confirmingDelete = true
-			}
-			return m, nil
-		case "enter":
-			status := m.editor().submit(m, m.note.Value())
-			if m.noteReturn == modeList {
-				// The List has no status row, so the message would go unseen and
-				// then surface on the next Step. Clearing rather than skipping the
-				// assignment also takes down anything left over from before.
-				status = ""
-			}
-			m.status = status
-			m.editingID = 0
-			m.reraisingID = 0
-			m.writing = noteEditor{}
-			m.cursor.sel = -1
-			m.mode = m.noteReturn
-			m.note.Blur()
-			return m, m.refresh()
-		case "ctrl+j", "alt+enter", "shift+enter":
-			m.note.InsertString("\n")
-			return m, nil
+		if action, ok := present.ActionFor(present.ScreenNote, key.String()); ok {
+			return handlers[action.ID](m, keyPress{screen: present.ScreenNote, key: key.String(), msg: msg})
 		}
 	}
 	var cmd tea.Cmd
@@ -1456,70 +1237,11 @@ func (m model) updateList(key string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil // confirmIgnore lands here — swallowed, still armed
 	}
-	switch key {
-	case "esc", "L", "q":
-		m.commentFilter = commentFilter{}
-		m.mode = m.listReturn
-		return m, nil
-	case "up", "k":
-		if m.commentCursor > 0 {
-			m.commentCursor--
-		}
-		return m, nil
-	case "down", "j":
-		if m.commentCursor < len(list)-1 {
-			m.commentCursor++
-		}
-		return m, nil
-	case "d", "x":
-		if m.commentCursor < len(list) {
-			m.confirmingDelete = true
-		}
-		return m, nil
-	case "e", "enter":
-		if m.commentCursor < len(list) {
-			comment := list[m.commentCursor]
-			m.editingID = comment.ID
-			m.pendingCode = comment.Anchor
-			return m, m.openEditor(m.commentEditor(), comment.Note, modeList)
-		}
-		return m, nil
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenList, key: key})
 }
 
 func (m model) updateReraise(key string) (tea.Model, tea.Cmd) {
-	offered := m.reRaisableDispositions()
-	switch key {
-	case "esc", "q", "R":
-		m.mode = m.reraiseReturn
-		return m, nil
-	case "up", "k":
-		if m.reraiseCursor > 0 {
-			m.reraiseCursor--
-		}
-		return m, nil
-	case "down", "j":
-		if m.reraiseCursor < len(offered)-1 {
-			m.reraiseCursor++
-		}
-		return m, nil
-	case "enter":
-		if m.reraiseCursor < len(offered) {
-			// The note editor opens over the original wording rather than sending it
-			// straight back: the Reviewer read the agent's reasoning, and a push-back
-			// that answers it lands better than the same sentence repeated (#80).
-			disposition := offered[m.reraiseCursor]
-			m.reraisingID = disposition.CommentID
-			m.editingID = 0
-			m.pendingCode = disposition.Anchor
-			// Back to wherever R was pressed, not to a Step: the Reviewer who pushed
-			// back from the conclusion screen was on their way out, not in.
-			return m, m.openEditor(reraiseEditor(), disposition.Note, m.reraiseReturn)
-		}
-		return m, nil
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenReRaise, key: key})
 }
 
 // updateConclusion drives the pre-hand-off conclusion screen. It is purely
@@ -1527,38 +1249,7 @@ func (m model) updateReraise(key string) (tea.Model, tea.Cmd) {
 // Overview, h is the deliberate hand-off, and q is guarded like everywhere else
 // on a review not yet handed off.
 func (m model) updateConclusion(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "left", "esc":
-		m.mode = modeReview // the daemon never left the last Step
-		return m, nil
-	case "g":
-		m.client.intent("/goto/0")
-		m.mode = modeReview
-		return m, m.refresh()
-	case "l", "L":
-		// The full list, whatever the Reviewer was last filtered to on a Step: from
-		// here they are looking over everything they raised, not one line of it.
-		m.openList(modeConclusion)
-		return m, nil
-	case "R":
-		// This screen carries the count of what is still standing, so R has to work
-		// from here: it is the last chance to push back before the hand-off (#80).
-		if len(m.reRaisableDispositions()) == 0 {
-			m.status = "every declined or answered Comment is already re-raised"
-			return m, nil
-		}
-		m.reraiseCursor = 0
-		m.reraiseReturn = modeConclusion
-		m.mode = modeReraise
-		return m, nil
-	case "h", "H":
-		return m.handOff()
-	case "ctrl+c":
-		return m, tea.Quit
-	case "q":
-		return m.quit()
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenConclusion, key: key})
 }
 
 // handOff hands the Round to the Authoring Agent and shows the handed-off
@@ -1646,24 +1337,7 @@ func (m model) doneState() doneState {
 // resumes the round for more editing. q always exits — the round is handed off,
 // so there is nothing to guard.
 func (m model) updateDone(key string) (tea.Model, tea.Cmd) {
-	if key == "q" || key == "ctrl+c" {
-		return m, tea.Quit // the round is finished — nothing to guard in any state
-	}
-	if m.doneState() == doneRevision {
-		if key == "enter" || key == "r" {
-			m.mode = modeReview
-			m.status = ""
-			return m, m.refresh()
-		}
-		return m, nil
-	}
-	if key == "r" {
-		m.client.reopen()
-		m.mode = modeReview
-		m.status = "review resumed — add or change anything, then h to hand off again"
-		return m, m.refresh()
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenDone, key: key})
 }
 
 // quitGuardMessage reassures that nothing is lost, names the real consequence,
@@ -1769,29 +1443,25 @@ func (m model) View() string {
 		return "attaching…"
 	}
 
-	var body, persistent, stateful string
+	var body, stateful string
+	own, persistent := m.keys()
 	switch m.mode {
 	case modeNote:
 		body = m.noteView()
-		persistent = m.noteKeys()
 		if m.confirmingDelete {
 			stateful = deleteConfirmPrompt
 		}
 	case modeList:
 		body = m.listView()
-		persistent = m.listKeys()
 		if m.confirmingDelete {
 			stateful = deleteConfirmPrompt
 		}
 	case modeReraise:
 		body = m.reraiseView()
-		persistent = keybar("↑/↓ move", "enter re-raise", "<esc> back")
 	case modeUnanswered:
 		body = m.handOffCheckView()
-		persistent = keybar("↑/↓ move", "enter go to it", "h hand off anyway", "<esc> back")
 	case modeQuestions:
 		body = m.questionsView()
-		persistent = m.questionsKeys()
 		switch {
 		case m.confirmingDelete:
 			stateful = withdrawQuestionPrompt
@@ -1800,8 +1470,6 @@ func (m model) View() string {
 		}
 	case modeConclusion:
 		body = m.conclusionView()
-		tokens := append([]string{"← back", "g Overview", "l list", "h hand off", "i inbox"}, m.pageKey()...)
-		persistent = keybar(append(tokens, "q exit")...)
 		if m.confirmingQuit {
 			stateful = m.quitGuardMessage()
 		}
@@ -1816,11 +1484,6 @@ func (m model) View() string {
 		}
 	case modeDone:
 		body = m.doneView()
-		if m.doneState() == doneRevision {
-			persistent = keybar("enter review revision", "i inbox", "q exit")
-		} else {
-			persistent = keybar("r resume", "i inbox", "q exit")
-		}
 	default:
 		if m.inStep() {
 			body = renderStep(m.paneInputs())
@@ -1830,10 +1493,9 @@ func (m model) View() string {
 		// Two rows: the global actions always in the gray row below, and the
 		// current page's own actions in the blue row above — replaced by a
 		// transient status message while there is one to show.
-		persistent = m.globalKeys()
 		stateful = m.status
 		if stateful == "" {
-			stateful = m.modeKeys()
+			stateful = own
 		}
 		if m.confirmingQuit {
 			stateful = m.quitGuardMessage()
@@ -1874,16 +1536,18 @@ func (m model) frame(header, body, stateful, persistent string) string {
 // globalKeys is the gray row: the actions available on every page, so their
 // position never changes as the Reviewer moves.
 func (m model) globalKeys() string {
-	if m.view == nil || !m.view.Posted {
-		return keybar("q exit")
-	}
-	tokens := append(m.navHints(), "g Overview", "l list", "h hand off", "i inbox")
-	return keybar(append(append(tokens, m.pageKey()...), "q exit")...)
+	_, persistent := m.keys()
+	return persistent
 }
 
 // modeKeys is the blue row: the actions available on the current page only. It
 // changes with the cursor — code selection on a line of code, expansion on an
 // Acknowledgement — while the global row underneath stays put.
+func (m model) modeKeys() string {
+	own, _ := m.keys()
+	return own
+}
+
 // clock is what the window calls the current time, which a row's age is
 // measured against.
 func (m model) clock() time.Time {
@@ -1919,76 +1583,6 @@ func (m model) inboxKeys() string {
 	return keybar("↑/↓ move", "enter open", "d dismiss", "q exit")
 }
 
-func (m model) modeKeys() string {
-	if m.view == nil || !m.view.Posted {
-		return ""
-	}
-	if m.onIntro() {
-		return keybar("enter continue", "↑/↓ scroll")
-	}
-	if m.onOverview() {
-		tokens := []string{"enter begin", "↑/↓ scroll"}
-		if len(m.questionsHere()) > 0 {
-			tokens = append(tokens, "a answer")
-		}
-		// Offered only while something is still open: once every decline and
-		// answer has been pushed back on, R has nothing left to do (#80).
-		if len(m.reRaisableDispositions()) > 0 {
-			tokens = append(tokens, "R re-raise a decline or answer")
-		}
-		if m.view.PreviousRound > 0 {
-			tokens = append(tokens, m.comparisonKey())
-		}
-		return keybar(tokens...)
-	}
-	if !m.inStep() || len(m.cursor.lines) == 0 {
-		return ""
-	}
-	if m.cursor.sel >= 0 {
-		tokens := []string{"↑/↓ extend", "y copy", "c comment", m.wrapToggleKey()}
-		if m.showsDocument() {
-			tokens = append(tokens, m.sourceToggleKey())
-		}
-		return keybar(append(tokens, "<esc> stop selecting")...)
-	}
-	tokens := []string{"↑/↓ move"}
-	if len(m.view.Step.Questions) > 0 {
-		tokens = append(tokens, "a answer")
-	}
-	line := m.cursor.lines[m.cursor.cursor]
-	if line.kind == kindCode {
-		tokens = append(tokens, "<space>/v select", "y copy", "c comment")
-		if _, ok := m.commentAtCursor(); ok {
-			tokens = append(tokens, "e edit")
-		}
-	}
-	if line.ack >= 0 {
-		if m.cursor.isExpanded(line.ack) {
-			tokens = append(tokens, "x collapse")
-		} else {
-			tokens = append(tokens, "x expand")
-		}
-	}
-	tokens = append(tokens, m.wrapToggleKey())
-	if m.showsDocument() {
-		tokens = append(tokens, m.sourceToggleKey())
-	}
-	if m.view.PreviousRound > 0 {
-		tokens = append(tokens, m.comparisonKey())
-	}
-	return keybar(tokens...)
-}
-
-// wrapToggleKey names what w will do next, so the label is the outcome rather
-// than the state. It is offered while selecting too, since comparing a long
-// removal with its replacement is exactly when a selection is being made.
-func (m model) wrapToggleKey() string {
-	if m.wrapAll {
-		return "w wrap cursor line only"
-	}
-	return "w wrap all lines"
-}
-
 // deleteConfirmPrompt is the inline y/n guard the edit screen and the List both
 // show as an accent toast above the keybar while a delete is armed.
 const deleteConfirmPrompt = "Delete this Comment? (y/n)"
@@ -2020,15 +1614,8 @@ func readConfirm(key string) confirmChoice {
 // Comment offers delete, while composing a new one has nothing to delete
 // yet. The armed confirm shows as a toast above this row, not in place of it.
 func (m model) noteKeys() string {
-	if m.editingID > 0 {
-		return keybar("enter save", "ctrl+d delete", "<esc> cancel")
-	}
-	return keybar("enter "+m.editor().action, "<esc> cancel")
-}
-
-// listKeys is the List's keybar.
-func (m model) listKeys() string {
-	return keybar("↑/↓ move", "e edit", "d withdraw", "<esc> back")
+	_, persistent := m.keysOn(present.ScreenNote)
+	return persistent
 }
 
 // noInteractionHint explains why selecting, commenting or anchoring is
@@ -2695,15 +2282,6 @@ func (m model) comparisonSuffix() string {
 	return "  ·  all changes under review"
 }
 
-// comparisonKey offers the other comparison as what b will do next, like the
-// wrap toggle.
-func (m model) comparisonKey() string {
-	if m.view.SincePreviousRound {
-		return "b show all changes under review"
-	}
-	return fmt.Sprintf("b show only changes since round %d", m.view.PreviousRound)
-}
-
 const nbsp = "\u00a0"
 
 // keybar joins shortcut labels with a breakable separator, while the spaces
@@ -2718,23 +2296,6 @@ func keybar(tokens ...string) string {
 		labels[i] = strings.ReplaceAll(t, " ", nbsp)
 	}
 	return strings.Join(labels, "  ·  ")
-}
-
-// navHints labels moving through the Round: the arrows from stop to stop, and,
-// in a Round with Chapters, the digits that go to one, labelled with the real
-// Chapter count. Chapters past 9 have no digit.
-func (m model) navHints() []string {
-	hints := []string{"←/→ go to Step"}
-	if m.view.StepCount <= 1 {
-		hints = []string{"→ go to Step"}
-	}
-	switch n := len(m.view.Chapters); {
-	case n == 1:
-		hints = append(hints, "1 go to Chapter")
-	case n > 1:
-		hints = append(hints, fmt.Sprintf("1-%d go to Chapter", min(n, 9)))
-	}
-	return hints
 }
 
 func (m model) content() string {

@@ -40,14 +40,6 @@ func (m *model) cursorRow() int {
 	return m.pane().cursorRow(m.cursor)
 }
 
-// sourceToggleKey names what s will do next, as wrapToggleKey does for w.
-func (m model) sourceToggleKey() string {
-	if m.showSource {
-		return "s show formatted"
-	}
-	return "s show source"
-}
-
 // showsDocument reports whether the Step's pane draws any Document, in its own
 // Excerpts or an expanded Acknowledgement's: the only places s changes.
 func (m model) showsDocument() bool {

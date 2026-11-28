@@ -21,8 +21,9 @@ const commentPlaceholder = "what should change here?"
 type noteEditor struct {
 	title       string
 	placeholder string
-	// action is what enter does, as the keybar names it: "add" or "save".
-	action string
+	// saves is whether enter saves an edit or an Answer, rather than adding
+	// something new, as the keybar names it.
+	saves bool
 	// context is what the note is about, as rows ready to draw at a width. It
 	// takes the model rather than capturing it, so it reads the model as it is
 	// when drawn.
@@ -60,13 +61,12 @@ func (m model) commentEditor() noteEditor {
 	editor := noteEditor{
 		title:       "New Comment",
 		placeholder: commentPlaceholder,
-		action:      "add",
 		context:     anchorContext,
 		submit:      submitComment,
 	}
 	if m.editingID > 0 {
 		editor.title = "Edit Comment"
-		editor.action = "save"
+		editor.saves = true
 	}
 	return editor
 }
@@ -77,7 +77,6 @@ func reraiseEditor() noteEditor {
 	return noteEditor{
 		title:       "New Comment",
 		placeholder: commentPlaceholder,
-		action:      "add",
 		context:     anchorContext,
 		submit:      submitReraise,
 	}
