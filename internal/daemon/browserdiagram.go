@@ -93,7 +93,7 @@ func originOf(r *http.Request) (string, bool) {
 
 // diagramRoutes adds the diagrams frame and Mermaid's library to the daemon's
 // mux. Neither belongs to a review.
-func (d *Daemon) diagramRoutes(mux *http.ServeMux) {
+func (d *Daemon) diagramRoutes(mux *routes) {
 	mux.HandleFunc("GET "+diagramsPath, func(w http.ResponseWriter, r *http.Request) {
 		origin, ok := originOf(r)
 		if !ok {
