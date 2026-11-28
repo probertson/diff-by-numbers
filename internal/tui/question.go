@@ -212,35 +212,7 @@ func (m model) updateQuestions(key string) (tea.Model, tea.Cmd) {
 		return m, nil // confirmIgnore lands here — swallowed, still armed
 	}
 	m.status = ""
-	switch key {
-	case "esc", "q", "a":
-		m.mode = modeReview
-		return m, nil
-	case "up", "k":
-		if m.questionCursor > 0 {
-			m.questionCursor--
-		}
-		return m, nil
-	case "down", "j":
-		if m.questionCursor < len(here)-1 {
-			m.questionCursor++
-		}
-		return m, nil
-	case "enter":
-		if m.questionCursor < len(here) {
-			// Back to the list after, so the Reviewer goes on to the next
-			// question rather than having to press a again to find it.
-			chosen := here[m.questionCursor]
-			return m, m.openEditor(answerEditor(chosen), chosen.Answer, modeQuestions)
-		}
-	case "d", "x":
-		if m.questionCursor < len(here) && here[m.questionCursor].CarriedOver {
-			m.confirmingDelete = true
-			return m, nil
-		}
-		m.status = "only a question carried over from a replaced Round can be withdrawn"
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenQuestions, key: key})
 }
 
 // withdrawQuestionPrompt is the inline y/n guard on withdrawing a carried-over
@@ -264,16 +236,6 @@ func (m model) carriedOverQuestions(carried []daemon.QuestionWire, width int) st
 	}
 	b.WriteString(strings.Repeat(" ", dispositionIndent) + dimSt.Render("a to change an Answer or withdraw a question") + "\n\n")
 	return b.String()
-}
-
-// questionsKeys is the question list's keybar, offering withdrawal only when
-// there is something carried over to withdraw.
-func (m model) questionsKeys() string {
-	tokens := []string{"↑/↓ move", "enter answer"}
-	if len(carriedQuestions(m.questionsHere())) > 0 {
-		tokens = append(tokens, "d withdraw carried over")
-	}
-	return keybar(append(tokens, "<esc> back")...)
 }
 
 // questionsView lists the Agent Questions here to choose one to answer.
@@ -320,7 +282,7 @@ func answerEditor(question daemon.QuestionWire) noteEditor {
 	editor := noteEditor{
 		title:       "Answer",
 		placeholder: answerPlaceholder,
-		action:      "save",
+		saves:       true,
 		context: func(_ model, width int) []string {
 			return strings.Split(wrapTo(question.Text, width), "\n")
 		},
@@ -372,35 +334,7 @@ func (m model) unansweredQuestions() []daemon.QuestionWire {
 // updateHandOffCheck drives the list of unanswered questions shown before a
 // Hand Off: go to one, hand off anyway, or go back.
 func (m model) updateHandOffCheck(key string) (tea.Model, tea.Cmd) {
-	unanswered := m.unansweredQuestions()
-	switch key {
-	case "esc", "n":
-		m.mode = m.handOffReturn
-		return m, nil
-	case "up", "k":
-		if m.questionCursor > 0 {
-			m.questionCursor--
-		}
-		return m, nil
-	case "down", "j":
-		if m.questionCursor < len(unanswered)-1 {
-			m.questionCursor++
-		}
-		return m, nil
-	case "enter":
-		if m.questionCursor < len(unanswered) {
-			// The Overview, for a question asked on the Round.
-			m.client.intent(fmt.Sprintf("/goto/%d", unanswered[m.questionCursor].Step))
-			m.mode = modeReview
-			return m, m.refresh()
-		}
-		return m, nil
-	case "h", "H":
-		return m.finish()
-	case "ctrl+c":
-		return m, tea.Quit
-	}
-	return m, nil
+	return m.act(keyPress{screen: present.ScreenHandOffCheck, key: key})
 }
 
 // handOffCheckView lists the unanswered questions, each with where it was

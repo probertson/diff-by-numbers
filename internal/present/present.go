@@ -1,7 +1,8 @@
-// Package present is what the TUI and the Browser Renderer both work out to
-// draw a review the same way: how inline Markdown reads within a block, where
-// struck words sit among the text an edit kept, and how a Chapter and a side
-// are named. Like syntax highlighting, it is presentation only (ADR-0005,
+// Package present is what the TUI and the Browser App both work out to draw a
+// review the same way: how inline Markdown reads within a block, where struck
+// words sit among the text an edit kept, how a Chapter and a side are named,
+// and the actions a keybar offers. Like syntax highlighting, it is
+// presentation only (ADR-0005,
 // #166): nothing here decides what a block is, which lines a row shows or what
 // an edit changed. That is the review package's, which this one never imports.
 package present
