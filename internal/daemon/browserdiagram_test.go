@@ -12,7 +12,7 @@ import (
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
-// The Browser Renderer draws a Document's Mermaid diagrams (#191). The page
+// The Browser App draws a Document's Mermaid diagrams (#191). The page
 // holds each diagram's source in a diagram container, and Mermaid's library,
 // embedded in dbn and served by the daemon, draws it in the browser. These
 // tests read what dbn serves; Mermaid's drawing is not re-tested.

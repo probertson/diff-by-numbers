@@ -399,7 +399,7 @@ func midRoundModel(t *testing.T) (model, *pathRecorder) {
 	return m, rec
 }
 
-// p is kept for opening the Browser Renderer, and n only ever answers "no", so
+// p is kept for opening the Browser App, and n only ever answers "no", so
 // neither moves the Reviewer off the Step they are on.
 func TestPAndNDoNotMoveOffAStep(t *testing.T) {
 	for _, key := range []string{"p", "n"} {

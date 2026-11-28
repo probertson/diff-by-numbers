@@ -51,7 +51,7 @@ const flowDiagram = "flowchart LR\n" +
 
 // A file ending .mmd or .mermaid is a diagram file (#194). It is not a
 // Document, so it has no blocks and stays code; its Excerpts carry the whole
-// file as one diagram, which the Browser Renderer draws.
+// file as one diagram, which the Browser App draws.
 func TestADiagramFileIsMarkedAsADiagramAndStaysCode(t *testing.T) {
 	for _, file := range []string{"docs/flow.mmd", "docs/flow.mermaid"} {
 		t.Run(file, func(t *testing.T) {

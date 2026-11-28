@@ -66,7 +66,7 @@ type Daemon struct {
 	waitHold    time.Duration
 	waiterGrace time.Duration
 
-	// pages are the Browser Renderer pages open on each review, following its
+	// pages are the Browser App pages open on each review, following its
 	// change stream.
 	pages pageFeed
 	// places are what windows report of where the Reviewer is on each review,
@@ -873,8 +873,10 @@ func (d *Daemon) postRound(_ context.Context, _ *mcp.CallToolRequest, in wireRou
 		}
 		return nil, postResult{}, err
 	}
-	// A Revision Round or a Replacement puts a new Round under any page open on
-	// the review.
+	// A Revision Round or a Replacement puts a new Round under every window
+	// open on the review. The cursor and reading aids held were over the Round
+	// it replaces, whose Steps it numbers afresh, so none of them is held over.
+	d.places.update(session.ReviewID(), func(place *pagePlace) { place.cursor, place.reading = nil, nil })
 	d.changed(session.ReviewID())
 	return nil, postResult{
 		Accepted:    true,

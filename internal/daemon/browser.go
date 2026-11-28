@@ -10,21 +10,25 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/review"
 )
 
-// The Browser Renderer: a page per Review, drawn on the daemon's own port, that
-// shows the Step the Reviewer is on in the TUI and follows them as they move.
-// It only draws. Nothing on it changes the review, so every route it reads is a
-// GET, and the page is rendered here from the same view the TUI draws
-// (ViewWire) rather than from a JSON API of its own (#139).
+// The Browser App: a page per Review, drawn on the daemon's own port, that
+// shows the stop the Reviewer is at and follows every move made in any
+// window, and from which the Reviewer acts as from the TUI. The page is
+// rendered here from the same view the TUI draws (ViewWire) rather than from
+// a JSON API of its own (#139), and the only thing it posts is an action for
+// dbn to take (browseract.go).
 //
 // Routes, beside the Reviewer's endpoints:
 //   - /reviews/{review}/page         the whole page
-//   - /reviews/{review}/page/stop    the stop the Reviewer is at, which the
-//     page's script swaps in
+//   - /reviews/{review}/page/stop    the stop the Reviewer is at, with the
+//     keybar docked under it, which the page's script swaps in
 //   - /reviews/{review}/page/events  the review's change stream (server-sent
 //     events)
+//   - /reviews/{review}/page/action  an action for dbn to take, posted by the
+//     page (browseract.go)
 //   - /reviews/{review}/page/image/{file}?repository={root}  an image a
 //     Document refers to (browserimage.go)
 //
@@ -295,7 +299,7 @@ func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r 
 	fmt.Fprintln(w, "ok")
 }
 
-// browserRoutes adds the Browser Renderer's routes to the daemon's mux.
+// browserRoutes adds the Browser App's routes to the daemon's mux.
 func (d *Daemon) browserRoutes(mux *routes) {
 	mux.HandleFunc("GET /reviews/{review}/page", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
 		d.servePage(w, "page", d.pageOf(session))
@@ -308,25 +312,35 @@ func (d *Daemon) browserRoutes(mux *routes) {
 	mux.HandleFunc("POST /reviews/{review}/screen", d.onReview(d.reportScreen))
 	mux.HandleFunc("POST /reviews/{review}/cursor", d.onReview(d.reportCursor))
 	mux.HandleFunc("POST /reviews/{review}/reading", d.onReview(d.reportReading))
+	mux.HandleFunc("POST /reviews/{review}/page/action", d.onReview(d.serveAction))
 	d.diagramRoutes(mux)
 }
 
 // pageOf reads what a review's page draws, under the lock, from the view the
-// TUI is sent. It does not mark the review opened: the page only draws.
+// TUI is sent, with the keybar of what the page offers where the review's
+// cursor is. It does not mark the review opened: a review is opened in the
+// TUI, never from the page.
 func (d *Daemon) pageOf(session *review.Session) pageData {
 	var view ViewWire
 	label := ""
 	var images documentImages
+	var held cursor.Cursor
+	onStep := false
 	_ = d.locked(func() error {
 		view = toViewWire(session.View())
 		label = session.Label()
 		images = imagesOf(session)
+		held, onStep = d.heldCursor(session, view)
 		return nil
 	})
 	place := d.places.get(session.ReviewID())
 	ctx := pageContext{images: images, screen: place.screen}
 	if place.cursor != nil {
 		ctx.cursor = &place.cursor.CursorWire
+	}
+	if screen, ok := screenOf(view, place.screen); ok {
+		actions := actionContext(view, screen, held, onStep)
+		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 	}
 	return newPageData(label, view, ctx)
 }

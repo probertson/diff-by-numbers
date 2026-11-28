@@ -710,7 +710,7 @@ func (c client) withdraw(id int) {
 
 // oneExcerptStatus is what the Reviewer is told when a movement is refused
 // because it would grow the selection out of the Excerpt it anchored in.
-const oneExcerptStatus = "Selection can only apply to lines in one Excerpt"
+const oneExcerptStatus = present.OneExcerpt
 
 // noteBoundary reports a movement refused at an Excerpt boundary, and takes the
 // message back once a movement succeeds: it describes the keypress that was
@@ -739,13 +739,7 @@ func (m *model) copyAnchor() tea.Cmd {
 		return nil
 	}
 	if copyText(text) {
-		// Counted in what the Reviewer selected: blocks of a formatted Document,
-		// whose source lines they never saw counted, or lines.
-		selected := pluralize(run.Rows, "line")
-		if run.Blocks > 0 {
-			selected = pluralize(run.Blocks, "block")
-		}
-		m.status = fmt.Sprintf("copied Anchor for %s — paste it into your agent chat", selected)
+		m.status = present.Copied(run.Rows, run.Blocks)
 	} else {
 		m.status = "no clipboard tool found; the Anchor could not be copied"
 	}

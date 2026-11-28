@@ -45,7 +45,7 @@ type Block struct {
 	// Level is a heading's level, 1 to 6; 0 for any other kind.
 	Level int
 	// Diagram is, for a code block that is a Mermaid diagram (a fence whose
-	// info string is `mermaid`), its source, which the Browser Renderer draws
+	// info string is `mermaid`), its source, which the Browser App draws
 	// (#191, #193); nil for any other block.
 	Diagram *DiagramSources
 	// Side and Lines are the block's place in the file: the side it is on and

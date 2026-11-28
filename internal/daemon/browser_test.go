@@ -20,7 +20,7 @@ import (
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
-// page is what the Browser Renderer serves for a review: the page a Reviewer's
+// page is what the Browser App serves for a review: the page a Reviewer's
 // browser opens.
 func page(t *testing.T, baseURL, reviewID string) string {
 	t.Helper()

@@ -37,32 +37,18 @@ func (p cursorPlace) wire() daemon.ReviewCursorWire {
 	return held
 }
 
-// cursorAt is where the cursor is, or false off a Step. The page draws each
-// Document rendered, so in a Document the cursor is its block, even where the
-// pane shows the Document as source; in code, and on a line of a Document's
-// code block, it is the line. A code block's fence, which the page does not
-// draw, is the block. Anywhere the page does not draw, an Acknowledgement, is
-// in no Excerpt.
+// cursorAt is where the cursor is, or false off a Step (daemon.HeldCursorOf).
 func (m model) cursorAt() (cursorPlace, bool) {
-	if !m.inStep() || len(m.cursor.Rows()) == 0 {
+	if !m.inStep() {
 		return cursorPlace{}, false
 	}
-	line := m.cursor.Current()
-	at := daemon.CursorWire{Step: m.view.Position, Excerpt: -1}
-	switch {
-	case line.Ack >= 0 || line.Excerpt < 0:
-	case line.CodeLine && !fence.MatchString(line.Text):
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
-	case line.Block > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.Block
-	case m.cursor.Source() && line.InBlock > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.InBlock
-	default:
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	held, ok := daemon.HeldCursorOf(m.view.Position, m.cursor.Cursor)
+	if !ok {
+		return cursorPlace{}, false
 	}
-	place := cursorPlace{review: m.client.review, cursor: at, at: daemon.SpotOf(line)}
-	if anchor, ok := m.cursor.Anchor(); ok {
-		place.anchor, place.selecting = daemon.SpotOf(anchor), true
+	place := cursorPlace{review: m.client.review, cursor: held.CursorWire, at: *held.At}
+	if held.Anchor != nil {
+		place.anchor, place.selecting = *held.Anchor, true
 	}
 	return place, true
 }

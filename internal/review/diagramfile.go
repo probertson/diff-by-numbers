@@ -42,7 +42,7 @@ func diagramSourcesOf(treatment Treatment, source string) DiagramSources {
 
 // DiagramFile is an Excerpt of a Mermaid diagram file seen as the one diagram
 // the whole file is: how the change treated what the Excerpt shows, and the
-// file's source, so the Browser Renderer draws it as a fenced diagram is drawn.
+// file's source, so the Browser App draws it as a fenced diagram is drawn.
 type DiagramFile struct {
 	Treatment Treatment
 	Sources   DiagramSources

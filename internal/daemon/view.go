@@ -59,7 +59,7 @@ type BlockWire struct {
 	Kind  string `json:"kind"`
 	Level int    `json:"level,omitempty"`
 	// Diagram is, for a code block that is a Mermaid diagram, its source,
-	// which the Browser Renderer draws (#191, #193); nil for any other block.
+	// which the Browser App draws (#191, #193); nil for any other block.
 	Diagram   *DiagramSourcesWire `json:"diagram,omitempty"`
 	Side      string              `json:"side"`
 	FirstLine int                 `json:"first_line"`
@@ -170,7 +170,7 @@ type ExcerptWire struct {
 	// paragraphs are drawn without Markdown styling.
 	Plain bool `json:"plain,omitempty"`
 	// DiagramFile is set on an Excerpt of a Mermaid diagram file. The file is
-	// code: its rows are in no block and Blocks is empty. The Browser Renderer
+	// code: its rows are in no block and Blocks is empty. The Browser App
 	// draws the diagram when the Excerpt shows all of it (#194).
 	DiagramFile *DiagramFileWire `json:"diagram_file,omitempty"`
 }

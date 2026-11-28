@@ -11,9 +11,9 @@ import (
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
-// The Browser Renderer is a page the daemon serves for each review, drawing
-// the Step the Reviewer is on here. The TUI only opens it and says where it is;
-// the page follows the review by itself.
+// The Browser App is a page the daemon serves for each review, a second
+// window on it beside the TUI. The TUI only opens it and says where it is;
+// the page follows the review, and acts on it, through dbn by itself.
 
 // openInBrowser opens a URL in the Reviewer's default browser with the
 // system's own opener. It returns once the opener has started, without waiting
