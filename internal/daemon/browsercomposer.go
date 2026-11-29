@@ -56,24 +56,27 @@ type windows struct {
 
 // window is one window open on a review: a page, or a TUI window that has
 // reported a draft. A TUI window's draft is what it reports; a page's is its
-// composer, and the page may instead be choosing an Agent Question to answer.
-// checking is the item of the Hand Off check a page is on, while the check is
-// open (browserhandoff.go).
+// composer, and the page may instead be choosing an Agent Question to answer
+// or a resolution to re-raise. checking is the item of the Hand Off check a
+// page is on, while the check is open (browserhandoff.go).
 type window struct {
-	page     bool
-	drafting bool
-	composer *composer
-	choosing *questionChoice
-	checking int
+	page      bool
+	drafting  bool
+	composer  *composer
+	choosing  *questionChoice
+	reRaising *reRaiseChoice
+	checking  int
 }
 
 // composer is what a page's composer is open for: a new Comment on an Anchor,
-// an edit of a Comment, or an Answer to an Agent Question; the line that
-// names its place, what it quotes and the text it opens with; and the places
-// on the page it is anchored to, which stay lit while the page holds still.
+// an edit of a Comment, a re-raise of a previous round's Comment, or an Answer
+// to an Agent Question; the line that names its place, what it quotes and the
+// text it opens with; and the places on the page it is anchored to, which stay
+// lit while the page holds still.
 type composer struct {
 	request  anchorRequest
 	comment  int
+	reRaise  int
 	question *QuestionWire
 	heading  string
 	quote    string
@@ -148,7 +151,17 @@ func (w *windows) reportDraft(reviewID string, report DraftReportWire) {
 // closePage lets go of a page's draft, and anything else its dock holds, once
 // its change stream drops: a page closed or lost holds no draft.
 func (w *windows) closePage(reviewID, id string) {
-	w.changePage(reviewID, id, func(held *window) { held.composer, held.choosing = nil, nil })
+	w.changePage(reviewID, id, func(held *window) { held.composer, held.choosing, held.reRaising = nil, nil, nil })
+}
+
+// leaveChoices closes every page's choice on a review, of a question to
+// answer or a resolution to re-raise, leaving any composer open.
+func (w *windows) leaveChoices(reviewID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, held := range w.of[reviewID] {
+		held.choosing, held.reRaising = nil, nil
+	}
 }
 
 // drafts are the windows with a draft open on a review, by id.
@@ -171,7 +184,7 @@ func (w *windows) newRound(reviewID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, held := range w.of[reviewID] {
-		held.composer, held.choosing = nil, nil
+		held.composer, held.choosing, held.reRaising = nil, nil, nil
 	}
 }
 
@@ -197,7 +210,7 @@ func (d *Daemon) reportDraft(session *review.Session, w http.ResponseWriter, r *
 // openComposer opens a page's composer, which every window hears of, as
 // they would of a draft opened in a TUI.
 func (d *Daemon) openComposer(session *review.Session, page string, opened *composer) ActedWire {
-	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer, held.choosing = opened, nil })
+	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer, held.choosing, held.reRaising = opened, nil, nil })
 	d.changed(session.ReviewID())
 	return ActedWire{Draft: true}
 }
@@ -259,10 +272,13 @@ func openComment(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 	return d.openComposer(session, action.Page, opened), nil
 }
 
-// openEdit opens the composer on the Comment on the cursor's row.
+// openEdit opens the composer on the Comment on the cursor's row, or the
+// Comment List narrowed to those on it, to choose from, where there are
+// several, as the TUI's e does.
 func openEdit(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	var acted ActedWire
 	var opened *composer
+	var choose *ListWire
 	_ = d.locked(func() error {
 		view := toViewWire(session.View())
 		if view.Finished {
@@ -281,7 +297,8 @@ func openEdit(d *Daemon, session *review.Session, action ActionWire) (ActedWire,
 			return nil
 		case 1:
 		default:
-			acted.Status = fmt.Sprintf("%d Comments on this line — choose one from the list", len(here))
+			list := listOnCursor(session, view, c)
+			choose = &list
 			return nil
 		}
 		comment := here[0]
@@ -291,7 +308,11 @@ func openEdit(d *Daemon, session *review.Session, action ActionWire) (ActedWire,
 		}
 		return nil
 	})
-	if opened == nil {
+	switch {
+	case choose != nil:
+		d.showList(session, *choose)
+		return acted, nil
+	case opened == nil:
 		return acted, nil
 	}
 	return d.openComposer(session, action.Page, opened), nil
@@ -306,13 +327,7 @@ func commentsAt(session *review.Session, view ViewWire, c cursor.Cursor) []revie
 	if !ok {
 		return nil
 	}
-	refs := []cursor.RowRef{{Side: row.Side, Line: row.Number}}
-	if row.Block > 0 {
-		refs = nil
-		for _, i := range row.Rows {
-			refs = append(refs, cursor.RowRef{Side: sideOf(excerpt.Lines[i], excerpt), Line: excerpt.Lines[i].Number})
-		}
-	}
+	refs := rowRefs(row, excerpt)
 	wires := map[int]CommentWire{}
 	for _, comment := range view.Comments {
 		wires[comment.ID] = comment
@@ -330,6 +345,19 @@ func commentsAt(session *review.Session, view ViewWire, c cursor.Cursor) []revie
 		}
 	}
 	return here
+}
+
+// rowRefs are the lines a row of an Excerpt stands for: its own, or, on a
+// block of a formatted Document, every row of the block.
+func rowRefs(row cursor.Row, excerpt ExcerptWire) []cursor.RowRef {
+	if row.Block == 0 {
+		return []cursor.RowRef{{Side: row.Side, Line: row.Number}}
+	}
+	var refs []cursor.RowRef
+	for _, i := range row.Rows {
+		refs = append(refs, cursor.RowRef{Side: sideOf(excerpt.Lines[i], excerpt), Line: excerpt.Lines[i].Number})
+	}
+	return refs
 }
 
 // excerptOfRow is the Excerpt a row of the Step in view is in: one of the
@@ -410,7 +438,7 @@ func openAnswer(d *Daemon, session *review.Session, action ActionWire) (ActedWir
 		return d.openComposer(session, action.Page, answering(here[0])), nil
 	}
 	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) {
-		held.choosing = &questionChoice{position: view.Position, intro: view.ChapterIntro}
+		held.choosing, held.reRaising = &questionChoice{position: view.Position, intro: view.ChapterIntro}, nil
 	})
 	d.changed(session.ReviewID())
 	return ActedWire{}, nil
@@ -475,18 +503,24 @@ func closeChoice(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 	return ActedWire{}, nil
 }
 
-// orChoice is an arrow, which moves through the questions a page is
-// choosing from, and otherwise moves as move does.
+// orChoice is an arrow, which moves through whatever list the page shows: the
+// questions it is choosing from, the resolutions it is choosing one to
+// re-raise from, or the Comment List; and otherwise moves as move does.
 func orChoice(by int, move pageHandler) pageHandler {
 	return func(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
-		here, at, ok := d.choice(session, action.Page)
-		if !ok {
-			return move(d, session, action)
+		switch screen, _ := d.pageScreen(session, action.Page); screen {
+		case present.ScreenQuestions:
+			here, at, _ := d.choice(session, action.Page)
+			next := min(max(at+by, 0), len(here)-1)
+			d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing.at = next })
+			d.changed(session.ReviewID())
+			return ActedWire{}, nil
+		case present.ScreenReRaise:
+			return reRaiseMove(d, session, action, by)
+		case present.ScreenList:
+			return listMove(d, session, by)
 		}
-		next := min(max(at+by, 0), len(here)-1)
-		d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing.at = next })
-		d.changed(session.ReviewID())
-		return ActedWire{}, nil
+		return move(d, session, action)
 	}
 }
 
@@ -517,6 +551,13 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 			if cleared {
 				acted.Status = "Answer cleared"
 			}
+		case open.reRaise > 0:
+			// Cleared, the re-raise keeps the Comment's own wording, as it
+			// does from the TUI.
+			if _, err := session.ReRaise(open.reRaise, strings.TrimSpace(action.Text)); err != nil {
+				return err
+			}
+			acted.Status = fmt.Sprintf("re-raised Comment #%d — it stands again this round", open.reRaise)
 		case cleared:
 		case open.comment > 0:
 			if err := session.EditComment(open.comment, action.Text); err != nil {

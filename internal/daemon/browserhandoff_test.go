@@ -102,14 +102,14 @@ func TestLeavingTheCheckGoesBackToTheConclusionScreen(t *testing.T) {
 	reviewID, page := askingPage(t, server.URL)
 	pageWrites(t, server.URL, reviewID, page, present.Advance, "")
 	pageWrites(t, server.URL, reviewID, page, present.Advance, "")
-	if screen := polledView(t, server.URL, reviewID).Screen; screen != daemon.ScreenConclusion {
+	if screen := sharedScreen(t, server.URL, reviewID); screen != daemon.ScreenConclusion {
 		t.Fatalf("expected the conclusion screen past the last Step, got %q", screen)
 	}
 	pageWrites(t, server.URL, reviewID, page, present.HandOff, "")
 
 	pageWrites(t, server.URL, reviewID, page, present.CloseCheck, "")
 
-	if screen := polledView(t, server.URL, reviewID).Screen; screen != daemon.ScreenConclusion {
+	if screen := sharedScreen(t, server.URL, reviewID); screen != daemon.ScreenConclusion {
 		t.Errorf("expected Back to return every window to the conclusion screen, got %q", screen)
 	}
 	if fetchResults(t, server.URL, reviewID).Finished {
@@ -148,8 +148,8 @@ func TestGoToItGoesToTheStepThatAsked(t *testing.T) {
 	pageWrites(t, server.URL, reviewID, page, present.GoToQuestion, "")
 
 	view := polledView(t, server.URL, reviewID)
-	if view.Screen != daemon.ScreenReview || view.Position != 1 {
-		t.Errorf("expected every window back reviewing at Step 1, got screen %q at %d", view.Screen, view.Position)
+	if view.Screen != nil || view.Position != 1 {
+		t.Errorf("expected every window back reviewing at Step 1, got screen %+v at %d", view.Screen, view.Position)
 	}
 }
 
@@ -170,8 +170,8 @@ func TestHandingOffAnywayHandsOffAndRResumes(t *testing.T) {
 	}
 	pageWrites(t, server.URL, reviewID, page, present.Resume, "")
 	view := polledView(t, server.URL, reviewID)
-	if view.Finished || view.Screen != daemon.ScreenReview || view.Position != 1 {
-		t.Errorf("expected the review resumed at Step 1, got finished %v, screen %q at %d", view.Finished, view.Screen, view.Position)
+	if view.Finished || view.Screen != nil || view.Position != 1 {
+		t.Errorf("expected the review resumed at Step 1, got finished %v, screen %+v at %d", view.Finished, view.Screen, view.Position)
 	}
 }
 
@@ -184,6 +184,16 @@ func askingPage(t *testing.T, baseURL string) (reviewID, page string) {
 	return posted.ReviewID, openPage(t, baseURL, posted.ReviewID)
 }
 
+// sharedScreen is the screen every window shows, as a window polling the
+// review reads it, or ScreenReview where they share none.
+func sharedScreen(t *testing.T, baseURL, reviewID string) daemon.Screen {
+	t.Helper()
+	if shown := polledView(t, baseURL, reviewID).Screen; shown != nil {
+		return shown.Screen
+	}
+	return daemon.ScreenReview
+}
+
 func TestHandingOffWithAnUnansweredQuestionOpensTheCheckInEveryWindow(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()
@@ -192,7 +202,7 @@ func TestHandingOffWithAnUnansweredQuestionOpensTheCheckInEveryWindow(t *testing
 
 	pageWrites(t, server.URL, reviewID, page, present.HandOff, "")
 
-	if screen := polledView(t, server.URL, reviewID).Screen; screen != daemon.ScreenHandOffCheck {
+	if screen := sharedScreen(t, server.URL, reviewID); screen != daemon.ScreenHandOffCheck {
 		t.Errorf("expected every window shown the Hand Off check, got screen %q", screen)
 	}
 	if fetchResults(t, server.URL, reviewID).Finished {

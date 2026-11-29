@@ -44,6 +44,12 @@ func (d *Daemon) reopen(session *review.Session) error {
 	return nil
 }
 
+// toScreen shows a screen in every window open on a review, as showScreen
+// does one a window reports.
+func (d *Daemon) toScreen(reviewID string, screen Screen) {
+	d.showScreen(reviewID, ScreenWire{Screen: screen})
+}
+
 // outstanding is one thing the Hand Off check lists: an Agent Question left
 // unanswered, or a draft open in another window.
 type outstanding struct {
@@ -82,7 +88,6 @@ func handOff(d *Daemon, session *review.Session, action ActionWire) (ActedWire, 
 	}
 	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.checking = 0 })
 	d.toScreen(session.ReviewID(), ScreenHandOffCheck)
-	d.changed(session.ReviewID())
 	return ActedWire{}, nil
 }
 
@@ -107,7 +112,6 @@ func (d *Daemon) leaveCheck(reviewID string) {
 		back = ScreenReview
 	}
 	d.toScreen(reviewID, back)
-	d.changed(reviewID)
 }
 
 // checked is the item of the Hand Off check a page is on, among those it
@@ -139,7 +143,6 @@ func goToChecked(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 		return ActedWire{}, err
 	}
 	d.toScreen(session.ReviewID(), ScreenReview)
-	d.changed(session.ReviewID())
 	return ActedWire{}, nil
 }
 
@@ -172,7 +175,6 @@ func advanceStop(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 	})
 	if last {
 		d.toScreen(session.ReviewID(), ScreenConclusion)
-		d.changed(session.ReviewID())
 		return ActedWire{}, nil
 	}
 	return stopMove((*review.Session).Advance)(d, session, action)
@@ -182,7 +184,6 @@ func advanceStop(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 // which dbn never left.
 func leaveConclusion(d *Daemon, session *review.Session, _ ActionWire) (ActedWire, error) {
 	d.toScreen(session.ReviewID(), ScreenReview)
-	d.changed(session.ReviewID())
 	return ActedWire{}, nil
 }
 

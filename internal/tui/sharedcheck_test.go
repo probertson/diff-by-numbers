@@ -9,11 +9,15 @@ import (
 )
 
 // onScreen is the view a poll brings once another window has shown screen on
-// review a1, on its last Step: moves changes in all.
+// review a1, on its last Step: moves changes in all. On ScreenReview the view
+// names no screen every window shows.
 func onScreen(screen daemon.Screen, moves int, questions ...daemon.QuestionWire) *daemon.ViewWire {
 	view := polled(tallStep(), moves)
 	view.Position, view.StepCount = 2, 2
-	view.Screen, view.Questions = screen, questions
+	view.Questions = questions
+	if screen != daemon.ScreenReview {
+		view.Screen = &daemon.ScreenWire{Screen: screen}
+	}
 	return view
 }
 
@@ -93,8 +97,8 @@ func TestOpeningTheCheckIsReported(t *testing.T) {
 	m, _ := checkingModel(t, modeReview, onStep(1, 1, "QUESTION-open", ""))
 	m.openReview = "a1"
 	var reported []daemon.Screen
-	m.screenReport = func(_ string, screen daemon.Screen) int {
-		reported = append(reported, screen)
+	m.screenReport = func(_ string, screen daemon.ScreenWire) int {
+		reported = append(reported, screen.Screen)
 		return 0
 	}
 

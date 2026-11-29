@@ -394,10 +394,10 @@ type model struct {
 	// then only says where the page is.
 	openURL func(url string) error
 	// screenReport tells dbn which screen the window shows for a review, for
-	// the screens it holds no stop for (model.screen): the daemon when the TUI
-	// runs, a stand-in in a test. Nil reports nothing. It answers as
-	// cursorReport does.
-	screenReport func(reviewID string, screen daemon.Screen) int
+	// the screens it holds no stop for (model.screen), and answers how many
+	// moves the review has had, as cursorReport does: the daemon when the TUI
+	// runs, a stand-in in a test. Nil reports nothing.
+	screenReport func(reviewID string, screen daemon.ScreenWire) int
 	// cursorReport tells dbn where the cursor is on a review, each time it
 	// moves, for the review's page and every other window to follow, and
 	// answers how many moves the review has had (daemon.MovesWire): the daemon
@@ -925,7 +925,7 @@ func (m model) refresh() tea.Cmd {
 // Update handles a message, then tells dbn what the review's page and every
 // other window follow beside the stop, wherever in update the change was
 // made: the screen the window shows, if it changed to or from one dbn holds no
-// stop for; the reading aids, if they changed; and where the cursor is, if it
+// stop for or one every window shows; the reading aids, if they changed; and where the cursor is, if it
 // moved. Keys move the cursor, and so do a new Step arriving, a Document
 // switching view and an Acknowledgement expanding.
 //

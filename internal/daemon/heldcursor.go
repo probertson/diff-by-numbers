@@ -154,12 +154,13 @@ func answerMoves(w http.ResponseWriter, moves int) {
 	_ = json.NewEncoder(w).Encode(MovesWire{Moves: moves})
 }
 
-// putHeld puts on a review's view the screen, cursor and reading aids dbn
-// holds for it, for the window polling it to follow, and the windows with a
+// putHeld puts on a review's view the cursor, reading aids and shared screen
+// dbn holds for it, for the window polling it to follow, and the windows with a
 // draft open.
 func (d *Daemon) putHeld(view *ViewWire, reviewID string) {
 	place := d.places.get(reviewID)
-	view.Screen, view.Cursor, view.Reading, view.Moves = place.screen, place.cursor, place.reading, place.moves
+	view.Cursor, view.Reading, view.Moves = place.cursor, place.reading, place.moves
+	view.Screen = place.sharedScreen()
 	view.Drafts = d.windows.drafts(reviewID)
 }
 

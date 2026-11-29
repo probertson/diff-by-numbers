@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
@@ -132,20 +133,49 @@ func (m *model) follow() {
 	}
 }
 
-// followScreen shows the screen another window went to: into the Hand Off
-// check and out of it, onto the conclusion screen and back, and back to the
-// review once it is resumed. A window on any other screen of its own (the
-// Comment List, a choice of question) stays there, as one writing a note
-// holds still. The Inbox is the window's own, so another window going there
-// is not followed.
+// followScreen shows the screen every window shows, as another window left
+// it: the Comment List, narrowed and with its cursor where that window left
+// them, or, once it is left, the screen it was opened from; the Hand Off check
+// and, once it is left, where it was opened from; the conclusion screen and
+// back; and the review again once it is resumed. An armed y/n was asked of a
+// list that has changed under it, so it is let go. A window on a screen of
+// its own (a choice of question) stays there, as one writing a note holds
+// still.
 func (m *model) followScreen(view daemon.ViewWire) {
+	shown := daemon.ScreenReview
+	if view.Screen != nil {
+		shown = view.Screen.Screen
+	}
 	switch {
-	case view.Screen == daemon.ScreenInbox:
+	case shown == daemon.ScreenList && view.Screen.List != nil:
+		list := *view.Screen.List
+		if m.mode != modeList {
+			m.status = "" // the list has no status row, as openList says
+			m.mode = modeList
+		}
+		m.listReturn = modeReview
+		if list.From == daemon.ScreenConclusion {
+			m.listReturn = modeConclusion
+		}
+		m.commentFilter = commentFilter{}
+		if only := list.Only; only != nil {
+			m.commentFilter = commentFilter{active: true, repository: only.Repository, file: only.File}
+			for _, row := range only.Rows {
+				m.commentFilter.rows = append(m.commentFilter.rows, cursor.RowRef{Side: row.Side, Line: row.Line})
+			}
+		}
+		m.commentCursor = list.At
+		m.clampCommentCursor(len(m.filteredComments()))
+		m.confirmingDelete = false
+	case m.mode == modeList:
+		m.commentFilter = commentFilter{}
+		m.confirmingDelete = false
+		m.mode = m.listReturn
 	case m.mode == modeDone:
 		if !view.Finished && !view.Concluded {
 			m.mode = modeReview
 		}
-	case view.Screen == daemon.ScreenHandOffCheck:
+	case shown == daemon.ScreenHandOffCheck:
 		if m.mode == modeReview || m.mode == modeConclusion {
 			m.handOffReturn = m.mode
 			m.questionCursor = 0
@@ -153,14 +183,14 @@ func (m *model) followScreen(view daemon.ViewWire) {
 		}
 	case m.mode == modeUnanswered:
 		m.mode = modeReview
-		if view.Screen == daemon.ScreenConclusion {
+		if shown == daemon.ScreenConclusion {
 			m.mode = modeConclusion
 		}
-	case view.Screen == daemon.ScreenConclusion:
+	case shown == daemon.ScreenConclusion:
 		if m.mode == modeReview && m.inStep() && view.Position == view.StepCount {
 			m.mode = modeConclusion
 		}
-	case view.Screen == daemon.ScreenReview && m.mode == modeConclusion:
+	case m.mode == modeConclusion:
 		m.mode = modeReview
 	}
 }
