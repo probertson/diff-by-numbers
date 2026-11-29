@@ -256,6 +256,48 @@ func openComment(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 	return d.openComposer(session, action.Page, opened), nil
 }
 
+// commentAt opens the composer on a new Comment as openComment does, or, from
+// the hover button, on the one block or line at the place it names (#201):
+// the review's cursor moves there, and any selection is ended, so the Comment
+// is on that alone. A place not on the Step in view is refused.
+func commentAt(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	if action.Place == "" {
+		return openComment(d, session, action)
+	}
+	found := false
+	err := d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
+		position := toViewWire(session.View()).Position
+		for _, row := range c.Rows() {
+			if row.Kind == cursor.Code && pagedAt(position, row, c.Source()).place() == action.Place {
+				c.Restore(row)
+				c.ClearSelection()
+				found = true
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return ActedWire{}, err
+	}
+	if !found {
+		return ActedWire{}, fmt.Errorf("%w: no block or line at %q on this Step", errNotHere, action.Place)
+	}
+	return openComment(d, session, action)
+}
+
+// commentPlaces are the places on a Step's page of the rows a Comment can be
+// on, each a block or line the hover button shows on, space-separated.
+func commentPlaces(position int, c cursor.Cursor) string {
+	var places []string
+	for _, row := range c.Rows() {
+		if place := pagedAt(position, row, c.Source()).place(); row.Kind == cursor.Code && place != "" {
+			places = append(places, place)
+		}
+	}
+	return strings.Join(places, " ")
+}
+
 // openEdit opens the composer on the Comment on the cursor's row.
 func openEdit(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	var acted ActedWire

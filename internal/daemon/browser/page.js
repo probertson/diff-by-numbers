@@ -418,6 +418,7 @@
         var was = keyOf(main);
         main.innerHTML = html;
         drafting = main.querySelector("[data-composer]") !== null;
+        reshowCommentHere();
         focusComposer();
         showStatus();
         showWrap();
@@ -511,11 +512,13 @@
   // that order, however quickly the keys came.
   var acting = Promise.resolve();
 
-  function act(action, key) {
+  // act takes an action, and place is where the hover button comments, for
+  // a Comment from it.
+  function act(action, key, place) {
     var text = action === "save" ? composerText() : undefined;
     acting = acting
       .then(function () {
-        return daemon.act(action, key, text);
+        return daemon.act(action, key, text, place);
       })
       .then(function (acted) {
         status = acted.status !== undefined ? acted.status : "";
@@ -584,6 +587,114 @@
     if (event.target instanceof Element && event.target.closest("[data-action]") !== null) {
       event.preventDefault();
     }
+  });
+
+  // The hover button. Hovering a block of a Document or a line of code a
+  // Comment can be on, which the stop names (data-comment-places), shows a
+  // "+" in its right margin, and a click on it comments on that one block or
+  // line (#201). It is a button of its own, outside the stop's text, so a
+  // drag of the text never picks it up, and it shows only while no mouse
+  // button is held, so a drag never shows it either.
+  var commentHere = document.createElement("button");
+  commentHere.type = "button";
+  commentHere.className = "comment-here";
+  commentHere.title = "Comment here";
+  commentHere.setAttribute("aria-label", "Comment here");
+  commentHere.tabIndex = -1;
+  commentHere.hidden = true;
+  body.appendChild(commentHere);
+  var hovered = null; // the element the button shows for, and its place
+
+  // commentableAt is the element nearest a target that a Comment can be on,
+  // with its place, or null for none.
+  function commentableAt(target) {
+    var stop = main.querySelector(".stop");
+    var named = stop !== null ? stop.getAttribute("data-comment-places") : null;
+    if (named === null || !(target instanceof Element)) {
+      return null;
+    }
+    var places = named.split(" ");
+    for (var element = target.closest("[data-place]"); element !== null && main.contains(element);
+      element = element.parentElement !== null ? element.parentElement.closest("[data-place]") : null) {
+      var own = element.getAttribute("data-place").split(" ");
+      for (var i = 0; i < own.length; i++) {
+        if (places.indexOf(own[i]) >= 0) {
+          return { element: element, place: own[i] };
+        }
+      }
+    }
+    return null;
+  }
+
+  // showCommentHere puts the button in the right margin of what it comments
+  // on, beside its first line: past its right edge, or past the stop's column
+  // where it reaches further, as a long line of code does.
+  function showCommentHere(at) {
+    var box = at.element.getBoundingClientRect();
+    var column = main.getBoundingClientRect().right - parseFloat(window.getComputedStyle(main).paddingRight);
+    hovered = at;
+    commentHere.hidden = false;
+    commentHere.style.left = Math.min(box.right, column) + 4 + window.scrollX + "px";
+    commentHere.style.top = box.top + window.scrollY + "px";
+  }
+
+  // reshowCommentHere shows the button again beside what it showed for, once
+  // the stop is drawn again under a mouse that has not moved, if a Comment
+  // can still be on it.
+  function reshowCommentHere() {
+    if (hovered === null || drafting) {
+      hideCommentHere();
+      return;
+    }
+    var again = main.querySelector('[data-place~="' + hovered.place + '"]');
+    var at = again !== null ? commentableAt(again) : null;
+    if (at !== null && at.place === hovered.place) {
+      showCommentHere(at);
+    } else {
+      hideCommentHere();
+    }
+  }
+
+  function hideCommentHere() {
+    hovered = null;
+    commentHere.hidden = true;
+  }
+
+  // nearCommentHere reports whether the mouse is between what the button
+  // shows for and the button, on its way across.
+  function nearCommentHere(event) {
+    if (hovered === null || !hovered.element.isConnected) {
+      return false;
+    }
+    var box = hovered.element.getBoundingClientRect();
+    var button = commentHere.getBoundingClientRect();
+    return event.clientY >= box.top && event.clientY <= Math.max(box.bottom, button.bottom) &&
+      event.clientX >= box.left && event.clientX <= button.right;
+  }
+
+  document.addEventListener("mousemove", function (event) {
+    if (event.buttons !== 0 || drafting) {
+      hideCommentHere();
+      return;
+    }
+    var at = event.target === commentHere ? hovered : commentableAt(event.target);
+    if (at !== null) {
+      showCommentHere(at);
+    } else if (!nearCommentHere(event)) {
+      hideCommentHere();
+    }
+  });
+  document.documentElement.addEventListener("mouseleave", hideCommentHere);
+  // The button takes no focus, which would take space and enter from the
+  // page, and starts no selection of the page's text.
+  commentHere.addEventListener("mousedown", function (event) {
+    event.preventDefault();
+  });
+  commentHere.addEventListener("click", function () {
+    if (hovered !== null) {
+      act("comment", "", hovered.place);
+    }
+    hideCommentHere();
   });
 
   daemon.follow({

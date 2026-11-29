@@ -70,6 +70,9 @@ type stopData struct {
 	// takes there, as a JSON object naming each key's action (pageKeys).
 	Keybar *keybarData
 	Keys   string
+	// CommentPlaces are the places on the stop the hover button comments on,
+	// space-separated (commentPlaces).
+	CommentPlaces string
 	// Composer is what the page's composer is open for, and Choice the
 	// questions it is choosing among, which the dock holds above the keybar;
 	// either is nil when the dock holds neither.
@@ -85,16 +88,17 @@ func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil }
 // Documents' images are found, the screen the TUI last reported showing, the
 // places it lights (where the review's cursor is, none before a window has
 // said, or what the page's composer is anchored to), the stop's keybar and the
-// keys the page takes there, which are none at the Inbox, and what its dock
-// holds.
+// keys the page takes there, which are none at the Inbox, the places the
+// hover button shows on, and what its dock holds.
 type pageContext struct {
-	images   documentImages
-	screen   Screen
-	lit      []string
-	keybar   *keybarData
-	keys     string
-	composer *composerData
-	choice   *choiceData
+	images        documentImages
+	screen        Screen
+	lit           []string
+	keybar        *keybarData
+	keys          string
+	commentPlaces string
+	composer      *composerData
+	choice        *choiceData
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
@@ -254,7 +258,7 @@ func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 		title = label + " · dbn"
 	}
 	stop := newStopData(label, view, ctx)
-	stop.Keybar, stop.Keys = ctx.keybar, ctx.keys
+	stop.Keybar, stop.Keys, stop.CommentPlaces = ctx.keybar, ctx.keys, ctx.commentPlaces
 	stop.Composer, stop.Choice = ctx.composer, ctx.choice
 	return pageData{
 		Title:       title,

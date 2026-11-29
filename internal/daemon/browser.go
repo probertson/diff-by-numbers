@@ -372,6 +372,9 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 	default:
 		actions := actionContext(view, screen, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		if screen == present.ScreenStep && onStep && !view.Finished {
+			ctx.commentPlaces = commentPlaces(view.Position, held)
+		}
 	}
 	return newPageData(label, page, view, ctx)
 }
