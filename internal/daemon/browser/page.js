@@ -376,20 +376,26 @@
     });
   }
 
-  main.addEventListener("change", function (event) {
-    if (!event.target.matches("[data-wrap-lines]")) {
-      return;
-    }
-    wrapping = event.target.checked;
+  // setWrap makes the choice, from the switch or w, and redraws the stop for
+  // the keybar, whose w names what pressing it again does.
+  function setWrap(on) {
+    wrapping = on;
     try {
       window.localStorage.setItem(wrapKey, wrapping ? "on" : "off");
     } catch (error) {}
     showWrap();
+    redraw();
+  }
+
+  main.addEventListener("change", function (event) {
+    if (event.target.matches("[data-wrap-lines]")) {
+      setWrap(event.target.checked);
+    }
   });
 
   function redraw() {
     var seen = moves;
-    daemon.stop()
+    daemon.stop(wrapping)
       .then(function (html) {
         var was = keyOf(main);
         main.innerHTML = html;
@@ -492,6 +498,9 @@
       .then(function (acted) {
         status = acted.status !== undefined ? acted.status : "";
         showStatus();
+        if (acted.wrap === true) {
+          setWrap(!wrapping);
+        }
         if (acted.copy !== undefined && acted.copy !== "") {
           return navigator.clipboard.writeText(acted.copy).catch(function () {
             status = "the browser would not let dbn copy the Anchor";

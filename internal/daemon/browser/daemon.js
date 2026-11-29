@@ -24,9 +24,11 @@ var daemon = (function () {
     });
   }
 
-  // stop gives the HTML of the stop the Reviewer is at.
-  function stop() {
-    return fetch(body.getAttribute("data-stop-url"), { cache: "no-store" }).then(function (response) {
+  // stop gives the HTML of the stop the Reviewer is at, its keybar naming w
+  // by whether the page wraps its code lines, which is the page's own.
+  function stop(wrapping) {
+    var url = body.getAttribute("data-stop-url") + (wrapping ? "?wrap=on" : "");
+    return fetch(url, { cache: "no-store" }).then(function (response) {
       if (response.status === 404) {
         throw new Error("dbn is no longer holding this review.");
       }

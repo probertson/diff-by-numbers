@@ -71,28 +71,35 @@ type stopData struct {
 
 // pageContext is what a page is drawn with beside the view: where its
 // Documents' images are found, the screen the TUI last reported showing,
-// where the review's cursor is (nil before a window has said), and the stop's
-// keybar and the keys the page takes there, which are none at the Inbox.
+// where the review's cursor is (nil before a window has said), the reading
+// aids dbn holds (the code of each Acknowledgement expanded, by index, and
+// whether Documents are shown as source), and the stop's keybar and the keys
+// the page takes there, which are none at the Inbox.
 type pageContext struct {
-	images documentImages
-	screen Screen
-	cursor *CursorWire
-	keybar *keybarData
-	keys   string
+	images   documentImages
+	screen   Screen
+	cursor   *CursorWire
+	expanded map[int][]ExcerptWire
+	source   bool
+	keybar   *keybarData
+	keys     string
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
-// images are found, its Step and its index among the Step's own Excerpts,
-// which name the places on it (placeOfBlock, placeOfLine), and the place the
-// TUI's cursor is at, which its rows there are marked as.
+// images are found, its Step, the Acknowledgement whose expanded code it is
+// (from 1, or 0 for the Step's own) and its index among the Step's or that
+// code's Excerpts, which name the places on it (placeOfBlock, placeOfLine),
+// whether a Document is shown as source, and the place the TUI's cursor is
+// at, which its rows there are marked as.
 type excerptContext struct {
-	images      documentImagesAt
-	step, index int
-	cursor      string
+	images           documentImagesAt
+	step, ack, index int
+	source           bool
+	cursor           string
 }
 
-func (ctx pageContext) excerpt(step, index int, excerpt ExcerptWire) excerptContext {
-	x := excerptContext{images: ctx.images.at(excerpt.Repository, excerpt.File), step: step, index: index}
+func (ctx pageContext) excerpt(step, ack, index int, excerpt ExcerptWire) excerptContext {
+	x := excerptContext{images: ctx.images.at(excerpt.Repository, excerpt.File), step: step, ack: ack, index: index, source: ctx.source}
 	if ctx.cursor != nil {
 		x.cursor = ctx.cursor.place()
 	}
@@ -100,7 +107,9 @@ func (ctx pageContext) excerpt(step, index int, excerpt ExcerptWire) excerptCont
 }
 
 // blockPlace is the place of one of the Excerpt's blocks.
-func (x excerptContext) blockPlace(block int) string { return placeOfBlock(x.step, x.index, block) }
+func (x excerptContext) blockPlace(block int) string {
+	return placeOfBlock(x.step, x.ack, x.index, block)
+}
 
 // rowPlaces are the places a row of the Excerpt is at: its block, if it is in
 // one, and its own line. A signpost is at none.
@@ -112,7 +121,7 @@ func (x excerptContext) rowPlaces(line LineWire, excerpt ExcerptWire) []string {
 	if line.Block > 0 {
 		places = append(places, x.blockPlace(line.Block))
 	}
-	return append(places, placeOfLine(x.step, x.index, sideOf(line, excerpt), line.Number))
+	return append(places, placeOfLine(x.step, x.ack, x.index, sideOf(line, excerpt), line.Number))
 }
 
 // codeLinePlace is, for a row of a code block, which the TUI's cursor goes
@@ -126,7 +135,7 @@ func (x excerptContext) codeLinePlace(line LineWire, excerpt ExcerptWire) string
 	if block.Kind != string(review.BlockCode) || block.Diagram != nil {
 		return ""
 	}
-	return placeOfLine(x.step, x.index, sideOf(line, excerpt), line.Number)
+	return placeOfLine(x.step, x.ack, x.index, sideOf(line, excerpt), line.Number)
 }
 
 // onCursor reports whether the TUI's cursor is at any of places.
@@ -153,8 +162,10 @@ type stepData struct {
 	Number int
 	Count  int
 	// Seen and Total are the changed lines the Reviewer has seen of all the
-	// review shows, as the TUI's header counts them.
+	// review shows, as the TUI's header counts them, and Comparison what a
+	// Revision Round's code is shaded against, "" in a first round.
 	Seen, Total int
+	Comparison  string
 	// Chapter names the Step's Chapter by number and name, "" in a Round
 	// without Chapters.
 	Chapter     string
@@ -175,9 +186,13 @@ type questionData struct {
 	Answer string
 }
 
+// acknowledgementData is an Acknowledgement: its manifest and, once expanded,
+// the code it stands in for, drawn as the Step's own Excerpts are. Comments
+// are those on it that sit on nothing drawn.
 type acknowledgementData struct {
 	Reason   string
 	Entries  []AcknowledgedFileWire
+	Excerpts []excerptData
 	Comments []commentData
 }
 
@@ -270,7 +285,11 @@ func newStopData(label string, view ViewWire, ctx pageContext) stopData {
 	}
 	if view.Step != nil {
 		step := newStepData(view, ctx)
-		following := slices.ContainsFunc(step.Excerpts, func(e excerptData) bool { return e.following })
+		isFollowing := func(e excerptData) bool { return e.following }
+		following := slices.ContainsFunc(step.Excerpts, isFollowing) ||
+			slices.ContainsFunc(step.Acknowledgements, func(a acknowledgementData) bool {
+				return slices.ContainsFunc(a.Excerpts, isFollowing)
+			})
 		return stopData{Key: fmt.Sprintf("step-%d", view.Position), Step: step, Following: following}
 	}
 	if chapter, ok := chapterOf(view, view.ChapterIntro); ok {
@@ -298,6 +317,7 @@ func newStepData(view ViewWire, ctx pageContext) *stepData {
 		Count:       view.StepCount,
 		Seen:        view.Coverage.Seen,
 		Total:       view.Coverage.Total,
+		Comparison:  present.Comparison(view.PreviousRound, view.SincePreviousRound),
 		Name:        step.Name,
 		Explanation: renderProse(step.Explanation),
 		Oversize:    step.OversizeJustification,
@@ -310,13 +330,13 @@ func newStepData(view ViewWire, ctx pageContext) *stepData {
 	}
 
 	var own []CommentWire
-	byAck := map[int][]commentData{}
+	byAck := map[int][]CommentWire{}
 	for _, comment := range view.Comments {
 		if comment.Step != step.Number || comment.Stepless() != "" {
 			continue
 		}
 		if comment.Acknowledgement != nil {
-			byAck[*comment.Acknowledgement] = append(byAck[*comment.Acknowledgement], toCommentData(comment))
+			byAck[*comment.Acknowledgement] = append(byAck[*comment.Acknowledgement], comment)
 			continue
 		}
 		own = append(own, comment)
@@ -324,19 +344,29 @@ func newStepData(view ViewWire, ctx pageContext) *stepData {
 
 	placed := map[int]bool{}
 	for ei, excerpt := range step.Excerpts {
-		data.Excerpts = append(data.Excerpts, newExcerptData(excerpt, own, placed, ctx.excerpt(view.Position, ei, excerpt)))
+		data.Excerpts = append(data.Excerpts, newExcerptData(excerpt, own, placed, ctx.excerpt(view.Position, 0, ei, excerpt)))
 	}
-	for _, comment := range own {
-		if !placed[comment.ID] {
-			data.Comments = append(data.Comments, toCommentData(comment))
-		}
-	}
+	data.Comments = unplaced(own, placed)
 	for i, ack := range step.Acknowledgements {
-		data.Acknowledgements = append(data.Acknowledgements, acknowledgementData{
-			Reason: ack.Reason, Entries: ack.Entries, Comments: byAck[i],
-		})
+		drawn := acknowledgementData{Reason: ack.Reason, Entries: ack.Entries}
+		for ei, excerpt := range ctx.expanded[i] {
+			drawn.Excerpts = append(drawn.Excerpts, newExcerptData(excerpt, byAck[i], placed, ctx.excerpt(view.Position, i+1, ei, excerpt)))
+		}
+		drawn.Comments = unplaced(byAck[i], placed)
+		data.Acknowledgements = append(data.Acknowledgements, drawn)
 	}
 	return data
+}
+
+// unplaced are the Comments of comments drawn on no row.
+func unplaced(comments []CommentWire, placed map[int]bool) []commentData {
+	var notes []commentData
+	for _, comment := range comments {
+		if !placed[comment.ID] {
+			notes = append(notes, toCommentData(comment))
+		}
+	}
+	return notes
 }
 
 // chapterOf is the Round's Chapter numbered n, from 1, and whether there is
@@ -470,6 +500,10 @@ func layoutExcerpt(excerpt ExcerptWire, comments []CommentWire, x excerptContext
 		pieces, pieceOfRow, following = layoutDiagramFile(excerpt, comments, x)
 		return pieces, pieceOfRow, following, nil
 	}
+	if x.source && len(excerpt.Blocks) > 0 {
+		pieces, following = layoutSource(excerpt, comments, x)
+		return pieces, make([]int, len(excerpt.Lines)), following, nil
+	}
 	inFlow = map[int]bool{}
 	lastRow := map[int]int{}
 	for i, line := range excerpt.Lines {
@@ -579,6 +613,20 @@ func layoutExcerpt(excerpt ExcerptWire, comments []CommentWire, x excerptContext
 	}
 	flush()
 	return pieces, pieceOfRow, following, inFlow
+}
+
+// layoutSource lays out a Document shown as source (s) as one piece of source
+// rows, every row a line, as the TUI's source view draws it, and reports
+// whether it drew a row the TUI's cursor is on.
+func layoutSource(excerpt ExcerptWire, comments []CommentWire, x excerptContext) ([]pieceData, bool) {
+	rows := make([]rowData, 0, len(excerpt.Lines))
+	following := false
+	for _, line := range excerpt.Lines {
+		row := sourceRow(line, excerpt, comments, x)
+		following = following || row.Cursor
+		rows = append(rows, row)
+	}
+	return []pieceData{{Rows: rows}}, following
 }
 
 // trackedBlock is the rows an edited or removed block is drawn from, the
