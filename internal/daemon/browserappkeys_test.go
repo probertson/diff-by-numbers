@@ -19,14 +19,31 @@ import (
 // its page open in Chrome.
 func onALongFile(t *testing.T) (server *httptest.Server, reviewID string, ctx context.Context) {
 	t.Helper()
-	ctx = inChrome(t)
 	server = httptest.NewServer(daemon.New().Handler())
 	t.Cleanup(server.Close)
+	// After the server, so that the tab closes first: the server waits on the
+	// change stream the page holds open.
+	ctx = inChrome(t)
 	var content strings.Builder
 	for n := 1; n <= 120; n++ {
 		fmt.Fprintf(&content, "line %d\n", n)
 	}
-	reviewID = onExcerptsOfANewFile(t, server.URL, "long.txt", content.String(), [2]int{1, 120})
+	root := repoWithANewFile(t, "long.txt", content.String())
+	posted := postRound(t, server.URL, map[string]any{
+		"label":        "LABEL-the-review",
+		"brief":        map[string]any{"goal": "add the file", "background": "none yet"},
+		"repositories": []any{map[string]any{"root": root, "base": "main"}},
+		"steps": []any{map[string]any{
+			"name": "The file", "explanation": "all of it",
+			// Longer than a Step's budget, so that it is longer than the window.
+			"oversize_justification": "JUSTIFICATION-read-whole",
+			"excerpts": []any{map[string]any{
+				"repository": root, "file": "long.txt", "side": "new", "first_line": 1, "last_line": 120,
+			}},
+		}},
+	})
+	reviewID = posted.ReviewID
+	httpPost(t, reviewURL(server.URL, reviewID)+"/advance")
 	do(t, ctx, chromedp.Navigate(server.URL+daemon.PagePath(reviewID)))
 	waitFor(t, ctx, `document.querySelector(".stop[data-keys]") !== null`)
 	return server, reviewID, ctx

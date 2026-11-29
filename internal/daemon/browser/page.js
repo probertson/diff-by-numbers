@@ -479,8 +479,16 @@
     return keys !== null ? JSON.parse(keys) : {};
   }
 
+  // Actions are taken one at a time, in the order they were pressed: a
+  // selection begun with space and grown with shift+down must reach dbn in
+  // that order, however quickly the keys came.
+  var acting = Promise.resolve();
+
   function act(action, key) {
-    daemon.act(action, key)
+    acting = acting
+      .then(function () {
+        return daemon.act(action, key);
+      })
       .then(function (acted) {
         status = acted.status !== undefined ? acted.status : "";
         showStatus();
@@ -508,6 +516,13 @@
     }
     event.preventDefault();
     act(action, key);
+  });
+  // A key the page takes does nothing of the browser's either when its
+  // character is typed, as space would scroll.
+  document.addEventListener("keypress", function (event) {
+    if (!inTextBox(event.target) && keysTaken()[keyName(event)] !== undefined) {
+      event.preventDefault();
+    }
   });
 
   main.addEventListener("click", function (event) {
