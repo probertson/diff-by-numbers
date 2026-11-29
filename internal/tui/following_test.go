@@ -158,6 +158,20 @@ func TestAWindowShowsTheSourceWhenAnotherWindowDoes(t *testing.T) {
 	}
 }
 
+// The source view holds for the whole review, so a window follows it however
+// many Steps ago another window switched it.
+func TestAWindowShowsTheSourceSwitchedOnAnotherStep(t *testing.T) {
+	m, _ := followingModel(t, twoParagraphs())
+	view := polled(twoParagraphs(), 1)
+	view.Reading = &daemon.ReadingWire{Step: 2, Source: true}
+
+	m = catchUp(m, view)
+
+	if !m.showSource || !m.cursor.Source() {
+		t.Error("expected the Document shown as source here too")
+	}
+}
+
 func TestWrapStaysWithTheWindowItWasSetIn(t *testing.T) {
 	m, readings := followingModel(t, tallStep())
 

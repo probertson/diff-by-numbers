@@ -96,8 +96,9 @@ func (s *SpotWire) check() error {
 
 // ReadingWire is the review's reading aids that change where the cursor can
 // stop: the Acknowledgements of Step expanded (x), by index, and whether every
-// Document is shown as its source (s). A window reports them each time they
-// change, and dbn holds them for every window.
+// Document is shown as its source (s), which holds on every Step, not only
+// Step. A window reports them each time they change, and dbn holds them for
+// every window.
 type ReadingWire struct {
 	Step     int   `json:"step"`
 	Expanded []int `json:"expanded,omitempty"`

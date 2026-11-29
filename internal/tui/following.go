@@ -125,8 +125,8 @@ func (m *model) follow() {
 	if !m.inStep() {
 		return
 	}
-	if reading := view.Reading; reading != nil && reading.Step == view.Position {
-		m.followReading(*reading)
+	if reading := view.Reading; reading != nil {
+		m.followReading(*reading, reading.Step == view.Position)
 	}
 	if held := view.Cursor; held != nil && held.At != nil && held.Step == view.Position {
 		m.followCursor(*held)
@@ -195,11 +195,15 @@ func (m *model) followScreen(view daemon.ViewWire) {
 	}
 }
 
-// followReading shows the reading aids another window set: the same
-// Acknowledgements expanded, fetching any this window has not, and the same
-// view of each Document. The cursor stays on the row it was on, or its
-// counterpart, until the cursor itself is followed.
-func (m *model) followReading(reading daemon.ReadingWire) {
+// followReading shows the reading aids another window set: the same view of
+// each Document, which holds for the whole review, and, where they were set
+// on this Step (onStep), the same Acknowledgements expanded, fetching any this
+// window has not. The cursor stays on the row it was on, or its counterpart,
+// until the cursor itself is followed.
+func (m *model) followReading(reading daemon.ReadingWire, onStep bool) {
+	if !onStep {
+		reading.Expanded = slices.Sorted(maps.Keys(m.expanded))
+	}
 	expanded := map[int][]daemon.ExcerptWire{}
 	for _, k := range reading.Expanded {
 		if views, ok := m.expanded[k]; ok {

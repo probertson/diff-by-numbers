@@ -226,3 +226,46 @@ func TestThePageShowsDocumentsFormattedAgain(t *testing.T) {
 		t.Errorf("expected the Document drawn formatted, got:\n%s", out)
 	}
 }
+
+// onTwoStepsOfANewDocument posts a Round of two Steps, each showing a part of
+// aDocument, new: its heading and first paragraph, then its second
+// paragraph. It moves onto the first, and answers the Round as posted too.
+func onTwoStepsOfANewDocument(t *testing.T, baseURL string) (string, map[string]any) {
+	t.Helper()
+	root := repoWithANewFile(t, "spec.md", aDocument)
+	part := func(first, last int) map[string]any {
+		return map[string]any{
+			"name": "PART", "explanation": "a part of it",
+			"excerpts": []any{map[string]any{"repository": root, "file": "spec.md", "side": "new", "first_line": first, "last_line": last}},
+		}
+	}
+	round := map[string]any{
+		"label":        "LABEL-the-review",
+		"brief":        map[string]any{"goal": "write the spec", "background": "none yet"},
+		"repositories": []any{map[string]any{"root": root, "base": "main"}},
+		"steps":        []any{part(1, 3), part(4, 5)},
+	}
+	posted := postRound(t, baseURL, round)
+	httpPost(t, reviewURL(baseURL, posted.ReviewID)+"/advance")
+	return posted.ReviewID, round
+}
+
+func TestTheSourceViewHoldsOnTheNextStep(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID, _ := onTwoStepsOfANewDocument(t, server.URL)
+	pageActs(t, server.URL, reviewID, present.Source)
+
+	pageActs(t, server.URL, reviewID, present.Advance)
+
+	view := polledView(t, server.URL, reviewID)
+	if view.Position != 2 {
+		t.Fatalf("expected the review on Step 2, got %d", view.Position)
+	}
+	if view.Reading == nil || !view.Reading.Source {
+		t.Errorf("expected every window to read the source view still on, got %+v", view.Reading)
+	}
+	if out := stop(t, server.URL, reviewID); strings.Contains(out, `<div class="document">`) {
+		t.Errorf("expected Step 2's Document drawn as source, not formatted, got:\n%s", out)
+	}
+}

@@ -22,16 +22,22 @@ type readingAids struct {
 	expanded map[int][]ExcerptWire
 }
 
-// heldReading is the reading aids dbn holds for the Step in view, none before
-// any window has changed them on it. An Acknowledgement whose code can no
-// longer be fetched is left collapsed. It is called under the lock.
+// heldReading is the reading aids dbn holds for the Step in view: the source
+// view as the review last had it, on whichever Step, since it holds for the
+// whole review as the TUI's does; and the Acknowledgements expanded on this
+// Step, none before any window has expanded one on it. An Acknowledgement
+// whose code can no longer be fetched is left collapsed. It is called under
+// the lock.
 func (d *Daemon) heldReading(session *review.Session, view ViewWire) readingAids {
 	aids := readingAids{ReadingWire: ReadingWire{Step: view.Position}, expanded: map[int][]ExcerptWire{}}
 	held := d.places.get(session.ReviewID()).reading
-	if held == nil || held.Step != view.Position {
+	if held == nil {
 		return aids
 	}
 	aids.Source = held.Source
+	if held.Step != view.Position {
+		return aids
+	}
 	for _, k := range held.Expanded {
 		views, err := session.ExpandAcknowledgement(view.Position, k)
 		if err != nil {
