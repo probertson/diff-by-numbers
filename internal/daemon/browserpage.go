@@ -72,6 +72,9 @@ type stopData struct {
 	// takes there, as a JSON object naming each key's action (pageKeys).
 	Keybar *keybarData
 	Keys   string
+	// CommentPlaces are the places on the stop the hover button comments on,
+	// space-separated (commentPlaces).
+	CommentPlaces string
 	// Composer is what the page's composer is open for, Choice the questions
 	// it is choosing among and ReRaise the resolutions it is choosing one to
 	// re-raise from, which the dock holds above the keybar; each is nil when
@@ -92,19 +95,21 @@ func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil || s
 // holds (the code of each Acknowledgement expanded, by index, and whether
 // Documents are shown as source), the stop's keybar and the keys the page
 // takes there, which are none at the Inbox, the Comment List while every
-// window shows it, and what its dock holds.
+// window shows it, the places the hover button shows on, and what its dock
+// holds.
 type pageContext struct {
-	images   documentImages
-	screen   Screen
-	lit      []string
-	expanded map[int][]ExcerptWire
-	source   bool
-	keybar   *keybarData
-	keys     string
-	list     *listData
-	composer *composerData
-	choice   *choiceData
-	reRaise  *reRaiseData
+	images        documentImages
+	screen        Screen
+	lit           []string
+	expanded      map[int][]ExcerptWire
+	source        bool
+	keybar        *keybarData
+	keys          string
+	commentPlaces string
+	list          *listData
+	composer      *composerData
+	choice        *choiceData
+	reRaise       *reRaiseData
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
@@ -277,7 +282,7 @@ func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 		title = label + " · dbn"
 	}
 	stop := newStopData(label, view, ctx)
-	stop.Keybar, stop.Keys = ctx.keybar, ctx.keys
+	stop.Keybar, stop.Keys, stop.CommentPlaces = ctx.keybar, ctx.keys, ctx.commentPlaces
 	stop.Composer, stop.Choice, stop.ReRaise = ctx.composer, ctx.choice, ctx.reRaise
 	return pageData{
 		Title:       title,

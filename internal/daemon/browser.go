@@ -421,6 +421,9 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 		actions := actionContext(view, screen, held, onStep, commentHere)
 		actions.WrapAll = wrapped
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		if screen == present.ScreenStep && ctx.list == nil && onStep && !view.Finished {
+			ctx.commentPlaces = commentPlaces(view.Position, held)
+		}
 	}
 	return newPageData(label, page, view, ctx)
 }

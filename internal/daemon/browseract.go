@@ -23,13 +23,15 @@ import (
 // ActionWire is an action the page asks dbn to take: an action's ID from
 // present's list, and the key that named it, which an action taken by several
 // keys (a Chapter's digit) reads. Page is the id dbn gave the page, which an
-// action of its composer needs, and Text what the page's text box holds, which
-// saving it sends.
+// action of its composer needs, Text what the page's text box holds, which
+// saving it sends, and Place, for a Comment from the hover button, the place
+// on the page (data-place) of the one block or line it is on.
 type ActionWire struct {
 	Action present.ActionID `json:"action"`
 	Key    string           `json:"key,omitempty"`
 	Page   string           `json:"page,omitempty"`
 	Text   string           `json:"text,omitempty"`
+	Place  string           `json:"place,omitempty"`
 }
 
 // ActedWire is dbn's answer to an action it took: what to tell the Reviewer,
@@ -82,7 +84,7 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	}),
 	present.Copy: copyAnchor,
 
-	present.Comment: onPage(openComment),
+	present.Comment: onPage(commentAt),
 	present.Edit:    onPage(openEdit),
 	present.Answer:  onPage(openAnswer),
 	present.Save:    onPage(saveDraft),

@@ -1,5 +1,5 @@
 {{define "stop" -}}
-<div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}"{{if .Keys}} data-keys="{{.Keys}}"{{end}}>
+<div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}"{{if .Keys}} data-keys="{{.Keys}}"{{end}}{{if .CommentPlaces}} data-comment-places="{{.CommentPlaces}}"{{end}}>
 {{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else if .List}}{{template "list" .List}}{{else}}
 <p class="notice">{{.Notice}}</p>
 {{- end}}

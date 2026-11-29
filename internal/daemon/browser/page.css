@@ -52,11 +52,33 @@ body {
   line-height: 1.5;
 }
 
+/* main's right padding is the margin the hover button shows in. */
 main {
   max-width: 64rem;
   margin: 0 auto;
-  padding: 1.5rem 1rem 7rem;
+  padding: 1.5rem 2.5rem 7rem 1rem;
 }
+
+/* The hover button: a small "+" in the right margin of the block or line of
+   code under the mouse, which comments on it (#201). Its "+" is drawn here,
+   not held as text, so no drag of the page's text ever picks it up. */
+.comment-here {
+  position: absolute;
+  z-index: 1;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--comment);
+  color: var(--bg);
+  font: 700 0.875rem/1.4rem var(--sans);
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+}
+.comment-here::before { content: "+"; }
+.comment-here[hidden] { display: none; }
 
 /* The dock: fixed to the bottom of the window, over nothing the page shows
    (main leaves room for it), with the keybar the TUI shows for the same

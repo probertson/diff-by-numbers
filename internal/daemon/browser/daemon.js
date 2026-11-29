@@ -9,14 +9,14 @@ var daemon = (function () {
   var page = encodeURIComponent(body.getAttribute("data-page"));
 
   // act asks dbn to take an action from the shared list, named by its ID and
-  // the key that named it, with the text the composer sends in saving, and
-  // gives what dbn answered: what to tell the Reviewer, any text to copy, and
-  // whether the composer is open.
-  function act(action, key, text) {
+  // the key that named it, with the text the composer sends in saving, or the
+  // place the hover button comments on, and gives what dbn answered: what to
+  // tell the Reviewer, any text to copy, and whether the composer is open.
+  function act(action, key, text, place) {
     return fetch(body.getAttribute("data-action-url"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: action, key: key, page: body.getAttribute("data-page"), text: text }),
+      body: JSON.stringify({ action: action, key: key, page: body.getAttribute("data-page"), text: text, place: place }),
       cache: "no-store",
     }).then(function (response) {
       if (!response.ok) {
