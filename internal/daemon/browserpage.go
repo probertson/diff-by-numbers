@@ -37,7 +37,10 @@ func mustAsset(name string) string {
 // pageData is the whole page: its title, where its script reads from, and
 // the stop it opens on.
 type pageData struct {
-	Title     string
+	Title string
+	// Page is the id dbn gave the page, which it names itself by for its
+	// draft (browsercomposer.go).
+	Page      string
 	StopURL   string
 	EventsURL string
 	// ActionURL is where the page asks dbn to take an action (browseract.go).
@@ -67,36 +70,46 @@ type stopData struct {
 	// takes there, as a JSON object naming each key's action (pageKeys).
 	Keybar *keybarData
 	Keys   string
+	// Composer is what the page's composer is open for, and Choice the
+	// questions it is choosing among, which the dock holds above the keybar;
+	// either is nil when the dock holds neither.
+	Composer *composerData
+	Choice   *choiceData
 }
 
+// Open reports whether anything is open in the dock above the keybar, which
+// sets the dock apart from the page (#205).
+func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil }
+
 // pageContext is what a page is drawn with beside the view: where its
-// Documents' images are found, the screen the TUI last reported showing,
-// where the review's cursor is (nil before a window has said), and the stop's
-// keybar and the keys the page takes there, which are none at the Inbox.
+// Documents' images are found, the screen the TUI last reported showing, the
+// places it lights (where the review's cursor is, none before a window has
+// said, or what the page's composer is anchored to), the stop's keybar and the
+// keys the page takes there, which are none at the Inbox, and what its dock
+// holds.
 type pageContext struct {
-	images documentImages
-	screen Screen
-	cursor *CursorWire
-	keybar *keybarData
-	keys   string
+	images   documentImages
+	screen   Screen
+	lit      []string
+	keybar   *keybarData
+	keys     string
+	composer *composerData
+	choice   *choiceData
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
 // images are found, its Step and its index among the Step's own Excerpts,
 // which name the places on it (placeOfBlock, placeOfLine), and the place the
-// TUI's cursor is at, which its rows there are marked as.
+// TUI's cursor is at, or a composer is anchored to, which its rows there are
+// marked as.
 type excerptContext struct {
 	images      documentImagesAt
 	step, index int
-	cursor      string
+	lit         []string
 }
 
 func (ctx pageContext) excerpt(step, index int, excerpt ExcerptWire) excerptContext {
-	x := excerptContext{images: ctx.images.at(excerpt.Repository, excerpt.File), step: step, index: index}
-	if ctx.cursor != nil {
-		x.cursor = ctx.cursor.place()
-	}
-	return x
+	return excerptContext{images: ctx.images.at(excerpt.Repository, excerpt.File), step: step, index: index, lit: ctx.lit}
 }
 
 // blockPlace is the place of one of the Excerpt's blocks.
@@ -129,9 +142,10 @@ func (x excerptContext) codeLinePlace(line LineWire, excerpt ExcerptWire) string
 	return placeOfLine(x.step, x.index, sideOf(line, excerpt), line.Number)
 }
 
-// onCursor reports whether the TUI's cursor is at any of places.
+// onCursor reports whether any of places is lit: the TUI's cursor is there,
+// or a composer is anchored there.
 func (x excerptContext) onCursor(places ...string) bool {
-	return x.cursor != "" && slices.Contains(places, x.cursor)
+	return slices.ContainsFunc(places, func(place string) bool { return place != "" && slices.Contains(x.lit, place) })
 }
 
 // introData is a Chapter's intro, as the TUI draws it: the Chapter's number and
@@ -233,7 +247,7 @@ type partData struct {
 
 // newPageData lays out a review's page from the view the TUI is sent and what
 // it last reported.
-func newPageData(label string, view ViewWire, ctx pageContext) pageData {
+func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 	base := PagePath(view.ReviewID)
 	title := "dbn"
 	if label != "" {
@@ -241,8 +255,10 @@ func newPageData(label string, view ViewWire, ctx pageContext) pageData {
 	}
 	stop := newStopData(label, view, ctx)
 	stop.Keybar, stop.Keys = ctx.keybar, ctx.keys
+	stop.Composer, stop.Choice = ctx.composer, ctx.choice
 	return pageData{
 		Title:       title,
+		Page:        page,
 		StopURL:     base + "/stop",
 		EventsURL:   base + "/events",
 		ActionURL:   base + "/action",

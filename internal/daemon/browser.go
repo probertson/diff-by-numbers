@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/probertson/diff-by-numbers/internal/cursor"
+	"github.com/probertson/diff-by-numbers/internal/present"
 	"github.com/probertson/diff-by-numbers/internal/review"
 )
 
@@ -32,7 +33,7 @@ import (
 //   - /reviews/{review}/page/image/{file}?repository={root}  an image a
 //     Document refers to (browserimage.go)
 //
-// and three a TUI posts to, none changing anything of the review itself, which
+// and four a TUI posts to, none changing anything of the review itself, which
 // tell dbn where the Reviewer is beside the stop the review holds (pagePlaces):
 //   - /reviews/{review}/screen, its report of a screen dbn holds no stop
 //     for, which the page then names;
@@ -40,7 +41,9 @@ import (
 //     it moves, which the page brightens (#187) and every other window
 //     follows (heldcursor.go);
 //   - /reviews/{review}/reading, its report of the reading aids that change
-//     where the cursor can stop, which every other window follows.
+//     where the cursor can stop, which every other window follows;
+//   - /reviews/{review}/draft, its report of a Comment or an Answer it began
+//     writing or stopped writing (browsercomposer.go).
 
 // PagePath is where a review's page is served, under the daemon's base URL. The
 // TUI opens and shows it; the daemon serves it.
@@ -301,48 +304,76 @@ func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r 
 
 // browserRoutes adds the Browser App's routes to the daemon's mux.
 func (d *Daemon) browserRoutes(mux *routes) {
+	// Each page loaded is given an id, which it names itself by for its
+	// draft (browsercomposer.go).
 	mux.HandleFunc("GET /reviews/{review}/page", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
-		d.servePage(w, "page", d.pageOf(session))
+		d.servePage(w, "page", d.pageOf(session, d.windows.newPage(session.ReviewID())))
 	}))
-	mux.HandleFunc("GET /reviews/{review}/page/stop", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
-		d.servePage(w, "stop", d.pageOf(session).Stop)
+	mux.HandleFunc("GET /reviews/{review}/page/stop", d.onReview(func(session *review.Session, w http.ResponseWriter, r *http.Request) {
+		d.servePage(w, "stop", d.pageOf(session, r.URL.Query().Get("page")).Stop)
 	}))
 	mux.HandleFunc("GET /reviews/{review}/page/events", d.onReview(d.serveEvents))
 	mux.HandleFunc("GET /reviews/{review}/page/image/{file...}", d.onReview(d.serveImage))
 	mux.HandleFunc("POST /reviews/{review}/screen", d.onReview(d.reportScreen))
 	mux.HandleFunc("POST /reviews/{review}/cursor", d.onReview(d.reportCursor))
 	mux.HandleFunc("POST /reviews/{review}/reading", d.onReview(d.reportReading))
+	mux.HandleFunc("POST /reviews/{review}/draft", d.onReview(d.reportDraft))
 	mux.HandleFunc("POST /reviews/{review}/page/action", d.onReview(d.serveAction))
 	d.diagramRoutes(mux)
 }
 
-// pageOf reads what a review's page draws, under the lock, from the view the
-// TUI is sent, with the keybar of what the page offers where the review's
-// cursor is. It does not mark the review opened: a review is opened in the
-// TUI, never from the page.
-func (d *Daemon) pageOf(session *review.Session) pageData {
+// pageOf reads what a page draws, under the lock, from the view the TUI is
+// sent, with the keybar of what the page offers where the review's cursor is,
+// and what its dock holds. It does not mark the review opened: a review is
+// opened in the TUI, never from the page.
+func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 	var view ViewWire
 	label := ""
 	var images documentImages
 	var held cursor.Cursor
-	onStep := false
+	onStep, commentHere := false, false
 	_ = d.locked(func() error {
 		view = toViewWire(session.View())
 		label = session.Label()
 		images = imagesOf(session)
 		held, onStep = d.heldCursor(session, view)
+		commentHere = onStep && held.OnCode() && len(commentsAt(session, view, held)) > 0
 		return nil
 	})
 	place := d.places.get(session.ReviewID())
 	ctx := pageContext{images: images, screen: place.screen}
 	if place.cursor != nil {
-		ctx.cursor = &place.cursor.CursorWire
+		ctx.lit = []string{place.cursor.place()}
 	}
-	if screen, ok := screenOf(view, place.screen); ok {
-		actions := actionContext(view, screen, held, onStep)
+	screen, ok := screenOf(view, place.screen)
+	if !ok {
+		return newPageData(label, page, view, ctx)
+	}
+	window, _ := d.windows.page(session.ReviewID(), page)
+	questions, chosen, choosing := d.choice(session, page)
+	switch {
+	case window.composer != nil:
+		open := window.composer
+		ctx.keybar, ctx.keys, ctx.lit = composerKeybar(), composerKeys, open.places
+		ctx.composer = &composerData{
+			Heading: open.heading, Quote: open.quote, Text: open.text,
+			Answer: open.question != nil, Deletes: open.comment > 0,
+		}
+	case choosing:
+		actions := actionContext(view, present.ScreenQuestions, held, onStep, commentHere)
+		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		ctx.choice = &choiceData{}
+		for i, question := range questions {
+			ctx.choice.Questions = append(ctx.choice.Questions, choiceItem{
+				ID: question.ID, Text: question.Text, Answer: question.Answer,
+				CarriedOver: question.CarriedOver, Chosen: i == chosen,
+			})
+		}
+	default:
+		actions := actionContext(view, screen, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 	}
-	return newPageData(label, view, ctx)
+	return newPageData(label, page, view, ctx)
 }
 
 // pagePolicy is the Content-Security-Policy the page is served with: nothing
@@ -395,6 +426,14 @@ func (d *Daemon) serveEvents(session *review.Session, w http.ResponseWriter, r *
 	// page has its answer is never missed.
 	events, unsubscribe := d.pages.subscribe(session.ReviewID())
 	defer unsubscribe()
+	// A page whose stream drops has closed, or lost dbn, and holds no draft
+	// dbn can still save.
+	if page := r.URL.Query().Get("page"); page != "" {
+		defer func() {
+			d.windows.closePage(session.ReviewID(), page)
+			d.changed(session.ReviewID())
+		}()
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")

@@ -2,6 +2,8 @@ package tui
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os/exec"
@@ -121,6 +123,51 @@ func (c client) reportCursor(reviewID string, at daemon.ReviewCursorWire) int {
 // every other window to follow, answering as reportCursor does.
 func (c client) reportReading(reviewID string, reading daemon.ReadingWire) int {
 	return c.on(reviewID).reportMove("/reading", reading)
+}
+
+// reportDraft tells dbn the window opened a note on a review or closed it.
+// Like an intent, a failure is left for the next poll to surface.
+func (c client) reportDraft(reviewID string, report daemon.DraftReportWire) {
+	c.on(reviewID).report("/draft", report)
+}
+
+// newWindowID is an id for this window among those open on a review.
+func newWindowID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "tui-" + hex.EncodeToString(b)
+}
+
+// drafting is the review this window has a note open on, if any.
+func (m model) drafting() (string, bool) {
+	return m.client.review, m.mode == modeNote && m.client.review != ""
+}
+
+// reportDraftChange tells dbn of a note the window opened or closed between
+// the window as it was and as it is.
+func (m model) reportDraftChange(was model) {
+	if m.draftReport == nil {
+		return
+	}
+	before, wasDrafting := was.drafting()
+	now, drafting := m.drafting()
+	if before == now && wasDrafting == drafting {
+		return
+	}
+	if wasDrafting {
+		m.draftReport(before, daemon.DraftReportWire{Window: m.window})
+	}
+	if drafting {
+		m.draftReport(now, daemon.DraftReportWire{Window: m.window, Open: true})
+	}
+}
+
+// reportDraftClosed tells dbn the window's note is gone, as the window
+// closes.
+func (m model) reportDraftClosed() {
+	if review, drafting := m.drafting(); drafting && m.draftReport != nil {
+		m.draftReport(review, daemon.DraftReportWire{Window: m.window})
+	}
 }
 
 // report posts a report about the page to dbn, fire and forget.

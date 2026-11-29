@@ -33,8 +33,9 @@ func (s *Session) RaiseComment(target AnchorTarget, note string) (Comment, error
 	if err != nil {
 		return Comment{}, err
 	}
+	step, _ := s.anchoredStep(target)
 	s.nextCommentID++
-	comment := Comment{ID: s.nextCommentID, Step: s.stepInView(), Anchor: anchor, Note: note}
+	comment := Comment{ID: s.nextCommentID, Step: step, Anchor: anchor, Note: note}
 	s.comments = append(s.comments, comment)
 	return comment, nil
 }

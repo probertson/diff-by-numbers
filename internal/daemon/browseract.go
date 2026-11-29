@@ -22,17 +22,24 @@ import (
 
 // ActionWire is an action the page asks dbn to take: an action's ID from
 // present's list, and the key that named it, which an action taken by several
-// keys (a Chapter's digit) reads.
+// keys (a Chapter's digit) reads. Page is the id dbn gave the page, which an
+// action of its composer needs, and Text what the page's text box holds, which
+// saving it sends.
 type ActionWire struct {
 	Action present.ActionID `json:"action"`
 	Key    string           `json:"key,omitempty"`
+	Page   string           `json:"page,omitempty"`
+	Text   string           `json:"text,omitempty"`
 }
 
 // ActedWire is dbn's answer to an action it took: what to tell the Reviewer,
-// if anything, and text for the page to copy, if the action copies some.
+// if anything, text for the page to copy, if the action copies some, and
+// whether the page's composer is open once it is taken, which the page holds
+// still for.
 type ActedWire struct {
 	Status string `json:"status,omitempty"`
 	Copy   string `json:"copy,omitempty"`
+	Draft  bool   `json:"draft,omitempty"`
 }
 
 // errNotHere is an action the page cannot take where the Reviewer is.
@@ -54,8 +61,8 @@ var pageHandlers = map[present.ActionID]pageHandler{
 		return stopMove(func(s *review.Session) error { return s.GoToChapter(int(action.Key[0] - '0')) })(d, session, action)
 	},
 
-	present.Up:   cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(-1)) }),
-	present.Down: cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(1)) }),
+	present.Up:   orChoice(-1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(-1)) })),
+	present.Down: orChoice(1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(1)) })),
 	present.ExtendUp: onCode(func(c *cursor.Cursor) string {
 		return blockedStatus(c.Extend(-1))
 	}),
@@ -71,18 +78,29 @@ var pageHandlers = map[present.ActionID]pageHandler{
 		return ""
 	}),
 	present.Copy: copyAnchor,
+
+	present.Comment: onPage(openComment),
+	present.Edit:    onPage(openEdit),
+	present.Answer:  onPage(openAnswer),
+	present.Save:    onPage(saveDraft),
+	present.Delete:  onPage(deleteDraft),
+	present.Cancel:  onPage(cancelDraft),
+	// The text box adds a line itself, so there is nothing for dbn to do.
+	present.NewLine: func(*Daemon, *review.Session, ActionWire) (ActedWire, error) { return ActedWire{Draft: true}, nil },
+
+	present.AnswerChosen:    onPage(answerChosen),
+	present.WithdrawCarried: onPage(withdrawCarried),
+	present.CloseQuestions:  onPage(closeChoice),
 }
 
 // pageLater are actions the page does not offer yet, which it leaves to the
 // TUI until it takes them: each comes off as the page learns to (#214–#218).
 var pageLater = map[present.ActionID]bool{
-	present.Answer: true, present.Comment: true, present.Edit: true, present.Expand: true,
+	present.Expand:  true,
 	present.ReRaise: true, present.Wrap: true, present.Source: true, present.Compare: true,
 	present.EditListed: true, present.WithdrawListed: true, present.CloseList: true,
-	present.Save: true, present.Delete: true, present.Cancel: true, present.NewLine: true,
 	present.ReRaiseChosen: true, present.CloseReRaise: true,
 	present.GoToQuestion: true, present.HandOffAnyway: true, present.CloseCheck: true,
-	present.AnswerChosen: true, present.WithdrawCarried: true, present.CloseQuestions: true,
 	present.ReviewRevision: true, present.Resume: true, present.LeaveConclusion: true,
 	present.List: true, present.HandOff: true,
 }
@@ -91,6 +109,7 @@ var pageLater = map[present.ActionID]bool{
 // handed-off one come with Hand Off (#218).
 var pageScreens = []present.Screen{
 	present.ScreenWaiting, present.ScreenOverview, present.ScreenIntro, present.ScreenStep,
+	present.ScreenNote, present.ScreenQuestions,
 }
 
 // pageOffers reports whether the page offers an action: one that is not the
@@ -115,7 +134,7 @@ func (d *Daemon) act(session *review.Session, action ActionWire) (ActedWire, err
 	if !ok || !pageOffers(action.Action) {
 		return ActedWire{}, fmt.Errorf("%w: the page takes no action %q", errNotHere, action.Action)
 	}
-	screen, ok := d.pageScreen(session)
+	screen, ok := d.pageScreen(session, action.Page)
 	if !ok || !offeredHere(listed, screen) {
 		return ActedWire{}, fmt.Errorf("%w: %q is not taken on this screen", errNotHere, action.Action)
 	}
@@ -143,9 +162,16 @@ func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *
 	_ = json.NewEncoder(w).Encode(acted)
 }
 
-// pageScreen is which of present's screens the page shows for a review, or
-// false at the Inbox, where it shows none.
-func (d *Daemon) pageScreen(session *review.Session) (present.Screen, bool) {
+// pageScreen is which of present's screens a page shows for a review, or
+// false at the Inbox, where it shows none: a note being written while its
+// composer is open, and the choice of a question while it is choosing one.
+func (d *Daemon) pageScreen(session *review.Session, page string) (present.Screen, bool) {
+	if held, ok := d.windows.page(session.ReviewID(), page); ok && held.composer != nil {
+		return present.ScreenNote, true
+	}
+	if _, _, ok := d.choice(session, page); ok {
+		return present.ScreenQuestions, true
+	}
 	var view ViewWire
 	_ = d.locked(func() error {
 		view = toViewWire(session.View())
@@ -364,17 +390,22 @@ func sameCursor(a, b ReviewCursorWire) bool {
 
 // actionContext is what decides the actions the page offers on the screen it
 // shows, and how the keybar labels them, as the TUI's is for its own: held is
-// the review's cursor over the Step in view, where there is one.
-func actionContext(view ViewWire, screen present.Screen, held cursor.Cursor, onStep bool) present.Context {
+// the review's cursor over the Step in view, where there is one, and
+// commentHere whether a Comment is on the row it rests on.
+func actionContext(view ViewWire, screen present.Screen, held cursor.Cursor, onStep, commentHere bool) present.Context {
+	here := questionsHere(view)
 	c := present.Context{
 		Screen: screen, Steps: view.StepCount, Chapters: len(view.Chapters),
 		PreviousRound: view.PreviousRound, SincePreviousRound: view.SincePreviousRound,
+		Questions:   len(here) > 0,
+		CarriedOver: slices.ContainsFunc(here, func(q QuestionWire) bool { return q.CarriedOver }),
 	}
 	if screen == present.ScreenStep && onStep {
 		row := held.Current()
 		c.Lines = true
 		c.Selecting = held.Selecting()
 		c.OnCode = row.Kind == cursor.Code
+		c.CommentHere = commentHere
 		c.OnAcknowledgement = row.Ack >= 0
 		c.Expanded = row.Ack >= 0 && held.IsExpanded(row.Ack)
 		c.ShowSource = held.Source()
@@ -451,8 +482,9 @@ func clicked(action present.Action, text string) hintPart {
 
 // pageKeys are the keys the page takes from the browser on a screen, as a
 // JSON object naming each one's action by its ID: each key whose action, by
-// present's list, the page offers there. Off a Step the arrows scroll, which
-// the browser does itself, so they are left to it.
+// present's list, the page offers there. Off a Step and a list to choose
+// from, the arrows scroll, which the browser does itself, so they are left to
+// it.
 func pageKeys(c present.Context) string {
 	keys := map[string]present.ActionID{}
 	for _, listed := range present.Actions {
@@ -461,7 +493,8 @@ func pageKeys(c present.Context) string {
 			if !ok || !offeredHere(action, c.Screen) {
 				continue
 			}
-			if c.Screen != present.ScreenStep && (action.ID == present.Up || action.ID == present.Down) {
+			if !slices.Contains([]present.Screen{present.ScreenStep, present.ScreenQuestions}, c.Screen) &&
+				(action.ID == present.Up || action.ID == present.Down) {
 				continue
 			}
 			keys[key] = action.ID

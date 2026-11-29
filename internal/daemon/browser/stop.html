@@ -3,14 +3,41 @@
 {{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else}}
 <p class="notice">{{.Notice}}</p>
 {{- end}}
-{{- with .Keybar}}
-<footer class="dock">
+{{- if .Keybar}}
+<footer class="dock{{if .Open}} open{{end}}">
+{{- with .Composer}}{{template "composer" .}}{{end}}
+{{- with .Choice}}{{template "choice" .}}{{end}}
 <p class="status" data-status hidden></p>
+{{- with .Keybar}}
 <div class="keybar-row own">{{range .Own}}{{template "hint" .}}{{end}}</div>
 <div class="keybar-row persistent">{{range .Persistent}}{{template "hint" .}}{{end}}</div>
+{{- end}}
 </footer>
 {{- end}}
 </div>
+{{- end}}
+
+{{define "composer" -}}
+<section class="composer">
+<p class="composer-heading">{{.Heading}}</p>
+<blockquote class="composer-quote">{{.Quote}}</blockquote>
+<textarea class="composer-text" data-composer rows="4" placeholder="{{if .Answer}}Your Answer: a decision, or &quot;your call&quot;{{else}}What should change here?{{end}}">{{.Text}}</textarea>
+<div class="composer-buttons">
+<span>{{if .Deletes}}<button type="button" class="danger" tabindex="-1" data-action="delete">Delete Comment</button>{{end}}</span>
+<span><button type="button" tabindex="-1" data-action="cancel">Cancel <kbd>esc</kbd></button> <button type="button" class="primary" tabindex="-1" data-action="save">Save <kbd>⌘/ctrl+enter</kbd></button></span>
+</div>
+</section>
+{{- end}}
+
+{{define "choice" -}}
+<section class="choice">
+<p class="composer-heading">Answer an Agent Question</p>
+<ol class="choice-list">
+{{- range .Questions}}
+<li{{if .Chosen}} class="chosen"{{end}}><span class="dim">#{{.ID}}{{if .CarriedOver}} · carried over{{end}}</span> {{.Text}}{{if .Answer}}<br><span class="dim">you answered: {{.Answer}}</span>{{end}}</li>
+{{- end}}
+</ol>
+</section>
 {{- end}}
 
 {{define "hint" -}}

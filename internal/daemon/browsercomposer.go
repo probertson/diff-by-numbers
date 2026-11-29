@@ -1,0 +1,608 @@
+package daemon
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/probertson/diff-by-numbers/internal/cursor"
+	"github.com/probertson/diff-by-numbers/internal/present"
+	"github.com/probertson/diff-by-numbers/internal/review"
+)
+
+// The page writes every Comment and Answer in one composer, docked above its
+// keybar (#205): a new Comment, an edit of one, or an Answer. dbn holds what
+// each page's composer is open for and draws it, and the page holds what is
+// typed until it is saved (#204), so nothing half-written leaves the page.
+//
+// Each window tells dbn when it opens or closes a text box, never what is in
+// it (#200): a page by the actions that open and close its composer, under the
+// id dbn gave it when it loaded, and a TUI window by its report to /draft. A
+// window with a draft open holds still while the cursor moves elsewhere, so
+// its draft stays where it began; Hand Off warns of a draft in another window
+// (#218).
+
+// DraftWire is a window with a draft open, as the view lists them: its id, and
+// whether it is a page or a TUI window.
+type DraftWire struct {
+	Window string `json:"window"`
+	Page   bool   `json:"page,omitempty"`
+}
+
+// DraftReportWire is a TUI window's report that it has opened a text box on a
+// review, or closed it: the window's own id, and whether one is open now.
+type DraftReportWire struct {
+	Window string `json:"window"`
+	Open   bool   `json:"open,omitempty"`
+}
+
+func (r *DraftReportWire) check() error {
+	if r.Window == "" {
+		return fmt.Errorf("a draft is a window's, which the report names")
+	}
+	return nil
+}
+
+// windows holds what dbn knows of the windows open on each review beside the
+// cursor they share: which have a draft open, and what each page's dock holds.
+type windows struct {
+	mu sync.Mutex
+	// pages counts the pages dbn has given an id, which names the next.
+	pages int
+	of    map[string]map[string]*window
+}
+
+// window is one window open on a review: a page, or a TUI window that has
+// reported a draft. A TUI window's draft is what it reports; a page's is its
+// composer, and the page may instead be choosing an Agent Question to answer.
+type window struct {
+	page     bool
+	drafting bool
+	composer *composer
+	choosing *questionChoice
+}
+
+// composer is what a page's composer is open for: a new Comment on an Anchor,
+// an edit of a Comment, or an Answer to an Agent Question; the line that
+// names its place, what it quotes and the text it opens with; and the places
+// on the page it is anchored to, which stay lit while the page holds still.
+type composer struct {
+	request  anchorRequest
+	comment  int
+	question *QuestionWire
+	heading  string
+	quote    string
+	text     string
+	places   []string
+}
+
+// questionChoice is a page choosing which of the Agent Questions at a stop to
+// answer: the stop, and the question it is on.
+type questionChoice struct {
+	position, intro int
+	at              int
+}
+
+// newPage gives a page opened on a review the id it acts and follows under.
+func (w *windows) newPage(reviewID string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pages++
+	id := fmt.Sprintf("page-%d", w.pages)
+	w.on(reviewID)[id] = &window{page: true}
+	return id
+}
+
+// on is a review's windows, made when it has none. It is called under the
+// lock.
+func (w *windows) on(reviewID string) map[string]*window {
+	if w.of == nil {
+		w.of = map[string]map[string]*window{}
+	}
+	if w.of[reviewID] == nil {
+		w.of[reviewID] = map[string]*window{}
+	}
+	return w.of[reviewID]
+}
+
+// page is a copy of a page dbn gave an id on a review, or false for none.
+func (w *windows) page(reviewID, id string) (window, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	held, ok := w.of[reviewID][id]
+	if !ok || !held.page {
+		return window{}, false
+	}
+	return *held, true
+}
+
+// changePage changes what a page's dock holds, if dbn knows the page.
+func (w *windows) changePage(reviewID, id string, change func(*window)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if held, ok := w.of[reviewID][id]; ok && held.page {
+		change(held)
+	}
+}
+
+// reportDraft records a TUI window's draft opened or closed.
+func (w *windows) reportDraft(reviewID string, report DraftReportWire) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	windows := w.on(reviewID)
+	if held, ok := windows[report.Window]; ok && held.page {
+		return
+	}
+	if !report.Open {
+		delete(windows, report.Window)
+		return
+	}
+	windows[report.Window] = &window{drafting: true}
+}
+
+// closePage lets go of a page's draft, and anything else its dock holds, once
+// its change stream drops: a page closed or lost holds no draft.
+func (w *windows) closePage(reviewID, id string) {
+	w.changePage(reviewID, id, func(held *window) { held.composer, held.choosing = nil, nil })
+}
+
+// drafts are the windows with a draft open on a review, by id.
+func (w *windows) drafts(reviewID string) []DraftWire {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var drafts []DraftWire
+	for id, held := range w.of[reviewID] {
+		if held.drafting || held.composer != nil {
+			drafts = append(drafts, DraftWire{Window: id, Page: held.page})
+		}
+	}
+	slices.SortFunc(drafts, func(a, b DraftWire) int { return strings.Compare(a.Window, b.Window) })
+	return drafts
+}
+
+// newRound closes every page's composer and choice on a review given a new
+// Round, whose Steps they were not opened on.
+func (w *windows) newRound(reviewID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, held := range w.of[reviewID] {
+		held.composer, held.choosing = nil, nil
+	}
+}
+
+// forget lets go of the windows of a review dbn has let go of.
+func (w *windows) forget(reviewID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.of, reviewID)
+}
+
+// reportDraft takes a TUI window's report of a draft it opened or closed, and
+// tells the review's pages, whose Hand Off check names it.
+func (d *Daemon) reportDraft(session *review.Session, w http.ResponseWriter, r *http.Request) {
+	var report DraftReportWire
+	if !readReport(w, r, "draft", &report) {
+		return
+	}
+	d.windows.reportDraft(session.ReviewID(), report)
+	d.changed(session.ReviewID())
+	fmt.Fprintln(w, "ok")
+}
+
+// openComposer opens a page's composer, which every window hears of, as
+// they would of a draft opened in a TUI.
+func (d *Daemon) openComposer(session *review.Session, page string, opened *composer) ActedWire {
+	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer, held.choosing = opened, nil })
+	d.changed(session.ReviewID())
+	return ActedWire{Draft: true}
+}
+
+// closeComposer closes a page's composer.
+func (d *Daemon) closeComposer(session *review.Session, page string) {
+	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer = nil })
+	d.changed(session.ReviewID())
+}
+
+// onPage is an action only a page dbn gave an id can take, since what it
+// opens is that page's alone.
+func onPage(take pageHandler) pageHandler {
+	return func(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+		if _, ok := d.windows.page(session.ReviewID(), action.Page); !ok {
+			return ActedWire{}, fmt.Errorf("%w: no page %q is open on this review", errNotHere, action.Page)
+		}
+		return take(d, session, action)
+	}
+}
+
+// openComment opens the composer on a new Comment on the review's selection,
+// or on the cursor's row with nothing selected: the Anchor is dbn's, never
+// text dragged on the page (#201). It is anchored to the Step it began on.
+func openComment(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	var acted ActedWire
+	var opened *composer
+	err := d.locked(func() error {
+		view := toViewWire(session.View())
+		if view.Finished {
+			acted.Status = "review is handed off — press r to resume before commenting"
+			return nil
+		}
+		c, ok := d.heldCursor(session, view)
+		if !ok || !c.OnCode() {
+			acted.Status = noCodeStatus(c)
+			return nil
+		}
+		run, ok := c.Selection()
+		if !ok {
+			acted.Status = present.OneExcerpt
+			return nil
+		}
+		request := anchorOf(run)
+		request.Step = view.Position
+		anchor, err := session.Anchor(request.target())
+		if err != nil {
+			return err
+		}
+		opened = &composer{
+			request: request, heading: "New Comment · " + anchor.Location(),
+			quote: quoteOf(anchor.Lines), places: litPlaces(view.Position, c),
+		}
+		return nil
+	})
+	if err != nil || opened == nil {
+		return acted, err
+	}
+	return d.openComposer(session, action.Page, opened), nil
+}
+
+// openEdit opens the composer on the Comment on the cursor's row.
+func openEdit(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	var acted ActedWire
+	var opened *composer
+	_ = d.locked(func() error {
+		view := toViewWire(session.View())
+		if view.Finished {
+			acted.Status = "review is handed off — press r to resume before editing"
+			return nil
+		}
+		c, ok := d.heldCursor(session, view)
+		if !ok || !c.OnCode() {
+			acted.Status = noCodeStatus(c)
+			return nil
+		}
+		here := commentsAt(session, view, c)
+		switch len(here) {
+		case 0:
+			acted.Status = "no Comment on this line to edit"
+			return nil
+		case 1:
+		default:
+			acted.Status = fmt.Sprintf("%d Comments on this line — choose one from the list", len(here))
+			return nil
+		}
+		comment := here[0]
+		opened = &composer{
+			comment: comment.ID, heading: fmt.Sprintf("Editing #%d · %s", comment.ID, comment.Anchor.Location()),
+			quote: quoteOf(comment.Anchor.Lines), text: comment.Note, places: litPlaces(view.Position, c),
+		}
+		return nil
+	})
+	if opened == nil {
+		return acted, nil
+	}
+	return d.openComposer(session, action.Page, opened), nil
+}
+
+// commentsAt are the Comments on where the cursor rests: its line or, on a
+// block of a formatted Document, any row of the block, as the TUI finds them.
+// It is called under the lock.
+func commentsAt(session *review.Session, view ViewWire, c cursor.Cursor) []review.Comment {
+	row := c.Current()
+	excerpt, ok := excerptOfRow(session, view, row)
+	if !ok {
+		return nil
+	}
+	refs := []cursor.RowRef{{Side: row.Side, Line: row.Number}}
+	if row.Block > 0 {
+		refs = nil
+		for _, i := range row.Rows {
+			refs = append(refs, cursor.RowRef{Side: sideOf(excerpt.Lines[i], excerpt), Line: excerpt.Lines[i].Number})
+		}
+	}
+	wires := map[int]CommentWire{}
+	for _, comment := range view.Comments {
+		wires[comment.ID] = comment
+	}
+	var here []review.Comment
+	for _, comment := range session.Comments() {
+		wire, ok := wires[comment.ID]
+		if !ok || wire.Step != view.Position {
+			continue
+		}
+		if slices.ContainsFunc(refs, func(ref cursor.RowRef) bool {
+			return wire.Covers(excerpt.Repository, excerpt.File, ref.Side, ref.Line)
+		}) {
+			here = append(here, comment)
+		}
+	}
+	return here
+}
+
+// excerptOfRow is the Excerpt a row of the Step in view is in: one of the
+// Step's own, or of an Acknowledgement's expansion.
+func excerptOfRow(session *review.Session, view ViewWire, row cursor.Row) (ExcerptWire, bool) {
+	excerpts := view.Step.Excerpts
+	if row.Ack >= 0 {
+		views, err := session.ExpandAcknowledgement(view.Position, row.Ack)
+		if err != nil {
+			return ExcerptWire{}, false
+		}
+		excerpts = toExcerptWires(views)
+	}
+	if row.Excerpt < 0 || row.Excerpt >= len(excerpts) {
+		return ExcerptWire{}, false
+	}
+	return excerpts[row.Excerpt], true
+}
+
+// quoteOf is what the composer quotes of an Anchor: its lines' text.
+func quoteOf(lines []review.Line) string {
+	texts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		texts = append(texts, line.Text)
+	}
+	return strings.Join(texts, "\n")
+}
+
+// litPlaces are the places on the page of the rows a composer is anchored to:
+// those selected, or the cursor's with none.
+func litPlaces(position int, c cursor.Cursor) []string {
+	var places []string
+	for i, row := range c.Rows() {
+		if !c.InSelection(i) && (c.Selecting() || i != c.At()) {
+			continue
+		}
+		if place := pagedAt(position, row, c.Source()).place(); place != "" && !slices.Contains(places, place) {
+			places = append(places, place)
+		}
+	}
+	return places
+}
+
+// questionsHere are the Agent Questions the Reviewer can answer at a stop, as
+// the TUI offers them: a Step's own, or on the Overview the Round's and any
+// carried over from a replaced Round.
+func questionsHere(view ViewWire) []QuestionWire {
+	switch {
+	case view.Step != nil:
+		return view.Step.Questions
+	case view.Posted && view.Position == 0 && view.ChapterIntro == 0:
+		here := slices.Clone(view.RoundQuestions)
+		for _, question := range view.Questions {
+			if question.CarriedOver {
+				here = append(here, question)
+			}
+		}
+		return here
+	}
+	return nil
+}
+
+// openAnswer opens the composer on the one Agent Question here, or the choice
+// of the several, where a carried-over question can be withdrawn too.
+func openAnswer(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	var view ViewWire
+	_ = d.locked(func() error {
+		view = toViewWire(session.View())
+		return nil
+	})
+	here := questionsHere(view)
+	switch {
+	case len(here) == 0:
+		return ActedWire{Status: "no Agent Question here to answer"}, nil
+	case view.Finished:
+		return ActedWire{Status: "review is handed off — press r to resume before answering"}, nil
+	case len(here) == 1 && !here[0].CarriedOver:
+		return d.openComposer(session, action.Page, answering(here[0])), nil
+	}
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) {
+		held.choosing = &questionChoice{position: view.Position, intro: view.ChapterIntro}
+	})
+	d.changed(session.ReviewID())
+	return ActedWire{}, nil
+}
+
+// answering is the composer open on an Answer to a question, or a change to
+// the one it has.
+func answering(question QuestionWire) *composer {
+	return &composer{question: &question, heading: "Answering the Agent Question", quote: question.Text, text: question.Answer}
+}
+
+// choice is the question a page choosing one is on, among those at the stop
+// in view, or false where it is choosing none there.
+func (d *Daemon) choice(session *review.Session, page string) ([]QuestionWire, int, bool) {
+	held, ok := d.windows.page(session.ReviewID(), page)
+	if !ok || held.choosing == nil {
+		return nil, 0, false
+	}
+	var view ViewWire
+	_ = d.locked(func() error {
+		view = toViewWire(session.View())
+		return nil
+	})
+	if view.Position != held.choosing.position || view.ChapterIntro != held.choosing.intro {
+		return nil, 0, false
+	}
+	here := questionsHere(view)
+	return here, min(held.choosing.at, max(len(here)-1, 0)), len(here) > 0
+}
+
+// answerChosen opens the composer on the question chosen.
+func answerChosen(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	here, at, ok := d.choice(session, action.Page)
+	if !ok {
+		return ActedWire{}, nil
+	}
+	return d.openComposer(session, action.Page, answering(here[at])), nil
+}
+
+// withdrawCarried withdraws the question chosen, which only a question
+// carried over from a replaced Round can be.
+func withdrawCarried(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	here, at, ok := d.choice(session, action.Page)
+	if !ok {
+		return ActedWire{}, nil
+	}
+	if !here[at].CarriedOver {
+		return ActedWire{Status: "only a question carried over from a replaced Round can be withdrawn"}, nil
+	}
+	if err := d.locked(func() error { return session.WithdrawQuestion(here[at].ID) }); err != nil {
+		return ActedWire{}, err
+	}
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing = nil })
+	d.changed(session.ReviewID())
+	return ActedWire{Status: "question withdrawn"}, nil
+}
+
+// closeChoice leaves the choice of a question to answer.
+func closeChoice(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing = nil })
+	d.changed(session.ReviewID())
+	return ActedWire{}, nil
+}
+
+// orChoice is an arrow, which moves through the questions a page is
+// choosing from, and otherwise moves as move does.
+func orChoice(by int, move pageHandler) pageHandler {
+	return func(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+		here, at, ok := d.choice(session, action.Page)
+		if !ok {
+			return move(d, session, action)
+		}
+		next := min(max(at+by, 0), len(here)-1)
+		d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing.at = next })
+		d.changed(session.ReviewID())
+		return ActedWire{}, nil
+	}
+}
+
+// saveDraft saves what the page's composer holds, the text the page sends with
+// the action, and closes it. An empty Comment or edit sends nothing, as in the
+// TUI: Cancel is how one is abandoned, and Delete Comment how one is deleted.
+// A composer that could not save stays open, with what was typed.
+func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	held, _ := d.windows.page(session.ReviewID(), action.Page)
+	open := held.composer
+	var acted ActedWire
+	raised := false
+	err := d.locked(func() error {
+		cleared := strings.TrimSpace(action.Text) == ""
+		switch {
+		case open.question != nil:
+			switch {
+			case cleared && open.question.Answer == "":
+				return nil
+			case cleared && open.question.CarriedOver:
+				acted.Status = "a carried-over question keeps its Answer — withdraw it instead"
+				return nil
+			}
+			if err := session.AnswerQuestion(open.question.ID, action.Text); err != nil {
+				return err
+			}
+			acted.Status = "Answer saved"
+			if cleared {
+				acted.Status = "Answer cleared"
+			}
+		case cleared:
+		case open.comment > 0:
+			if err := session.EditComment(open.comment, action.Text); err != nil {
+				return err
+			}
+			acted.Status = "Comment updated"
+		default:
+			if _, err := session.RaiseComment(open.request.target(), action.Text); err != nil {
+				return err
+			}
+			acted.Status, raised = "Comment added", true
+		}
+		return nil
+	})
+	if err != nil {
+		return ActedWire{Draft: true}, err
+	}
+	d.closeComposer(session, action.Page)
+	if raised {
+		// The selection commented on is done with, as in the TUI, where it is
+		// still there to end.
+		err = d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
+			if toViewWire(session.View()).Position == open.request.Step {
+				c.ClearSelection()
+			}
+			return nil
+		})
+	}
+	return acted, err
+}
+
+// deleteDraft withdraws the Comment the page's composer is editing, and closes
+// it.
+func deleteDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	held, _ := d.windows.page(session.ReviewID(), action.Page)
+	if held.composer.comment == 0 {
+		return ActedWire{Draft: true, Status: "a new Comment has nothing to delete"}, nil
+	}
+	if err := d.locked(func() error { return session.WithdrawComment(held.composer.comment) }); err != nil {
+		return ActedWire{Draft: true}, err
+	}
+	d.closeComposer(session, action.Page)
+	return ActedWire{Status: "Comment deleted"}, nil
+}
+
+// cancelDraft closes the page's composer, saving nothing.
+func cancelDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	d.closeComposer(session, action.Page)
+	return ActedWire{}, nil
+}
+
+// composerData is the composer as the dock draws it.
+type composerData struct {
+	Heading, Quote, Text string
+	// Answer is whether it is open on an Answer, and Deletes whether on a
+	// Comment raised already, which can be deleted.
+	Answer, Deletes bool
+}
+
+// choiceData is the choice of a question to answer, as the dock draws it.
+type choiceData struct {
+	Questions []choiceItem
+}
+
+type choiceItem struct {
+	ID          int
+	Text        string
+	Answer      string
+	CarriedOver bool
+	Chosen      bool
+}
+
+// composerKeybar is the keybar while the composer is open: only save, cancel
+// and new line, by the browser's keys for a text box, which the page keeps
+// there rather than the TUI's (#199).
+func composerKeybar() *keybarData {
+	part := func(action present.ActionID, key string) hintPart {
+		return hintPart{Text: key, Action: string(action)}
+	}
+	return &keybarData{Own: []hintData{
+		{Parts: []hintPart{part(present.Save, "⌘/ctrl+enter")}, Label: "save"},
+		{Parts: []hintPart{part(present.Cancel, "<esc>")}, Label: "cancel"},
+		// The text box adds the line itself; a click has nowhere to add it.
+		{Parts: []hintPart{{Text: "enter"}}, Label: "new line"},
+	}}
+}
+
+// composerKeys are the keys the page takes while the composer is open, which
+// are none of a text box's own: only esc, to cancel from outside it. In the
+// box, the page takes cmd/ctrl+enter and esc itself, and leaves enter to add a
+// line.
+const composerKeys = `{"esc":"cancel"}`

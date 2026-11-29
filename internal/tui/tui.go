@@ -75,6 +75,8 @@ func Run(opts Options) error {
 	// reason here: the screen is gone by now, so it belongs on stderr, exactly as
 	// it would have at startup.
 	if ended, ok := final.(model); ok {
+		// A window closing holds no draft.
+		ended.reportDraftClosed()
 		return ended.fatalErr
 	}
 
@@ -95,6 +97,8 @@ func start(opts Options) (model, error) {
 	starting.screenReport = starting.client.reportScreen
 	starting.cursorReport = starting.client.reportCursor
 	starting.readingReport = starting.client.reportReading
+	starting.window = newWindowID()
+	starting.draftReport = starting.client.reportDraft
 	if opts.ConfigWarning != "" {
 		starting.configNotice = "config: " + opts.ConfigWarning
 	}
@@ -401,6 +405,12 @@ type model struct {
 	// readingReport tells dbn the reading aids the window shows on a review,
 	// each time they change, as cursorReport tells it the cursor.
 	readingReport func(reviewID string, reading daemon.ReadingWire) int
+	// window is this window's id among those open on a review, which dbn lists
+	// a draft open here by; draftReport tells dbn when the window opens a
+	// note and when it closes it (daemon.DraftReportWire), never what it
+	// holds. Nil reports nothing.
+	window      string
+	draftReport func(reviewID string, report daemon.DraftReportWire)
 	// moves is how many moves of the review's cursor and reading aids this
 	// window has heard of, its own or in a view, so a view with no more is not
 	// followed (follow).
@@ -646,8 +656,12 @@ func anchorBody(run cursor.Run) map[string]any {
 	return body
 }
 
-func (c client) raiseComment(run cursor.Run, note string) bool {
+// raiseComment raises a Comment on a run of Step step, the Step the note was
+// begun on, which the review may have moved on from while the window held
+// still.
+func (c client) raiseComment(step int, run cursor.Run, note string) bool {
 	payload := anchorBody(run)
+	payload["step"] = step
 	payload["note"] = note
 	body, _ := json.Marshal(payload)
 	response, err := http.Post(c.url("/comment"), "application/json", bytes.NewReader(body))
@@ -926,6 +940,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	if after, ok := next.(model); ok {
 		after.reportScreenChange(m)
+		after.reportDraftChange(m)
 		switch refresh, isRefresh := msg.(refreshMsg); {
 		case isRefresh && refresh.polled:
 		case isRefresh:
@@ -1002,6 +1017,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lostErr = nil
 			m.waiting = false
 			return m.toInbox(), nil
+		}
+		// A window writing a note holds still, so the note stays anchored
+		// where it began and nothing is drawn away from under it. It catches
+		// up once the note is saved or canceled, on the refresh after.
+		if m.mode == modeNote && msg.err == nil && msg.view != nil {
+			return m, nil
 		}
 		positionChanged := false
 		newRound := false
