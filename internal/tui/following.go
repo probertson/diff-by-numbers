@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
@@ -120,6 +121,7 @@ func (m *model) follow() {
 		return
 	}
 	m.moves = view.Moves
+	m.followScreen(view.Screen)
 	if !m.inStep() {
 		return
 	}
@@ -128,6 +130,39 @@ func (m *model) follow() {
 	}
 	if held := view.Cursor; held != nil && held.At != nil && held.Step == view.Position {
 		m.followCursor(*held)
+	}
+}
+
+// followScreen shows the screen every window shows, as another window left
+// it: the Comment List, narrowed and with its cursor where that window left
+// them, or, once it is left, the screen it was opened from. An armed y/n
+// was asked of a list that has changed under it, so it is let go.
+func (m *model) followScreen(shown *daemon.ScreenWire) {
+	switch {
+	case shown != nil && shown.Screen == daemon.ScreenList && shown.List != nil:
+		list := *shown.List
+		if m.mode != modeList {
+			m.status = "" // the list has no status row, as openList says
+			m.mode = modeList
+		}
+		m.listReturn = modeReview
+		if list.From == daemon.ScreenConclusion {
+			m.listReturn = modeConclusion
+		}
+		m.commentFilter = commentFilter{}
+		if only := list.Only; only != nil {
+			m.commentFilter = commentFilter{active: true, repository: only.Repository, file: only.File}
+			for _, row := range only.Rows {
+				m.commentFilter.rows = append(m.commentFilter.rows, cursor.RowRef{Side: row.Side, Line: row.Line})
+			}
+		}
+		m.commentCursor = list.At
+		m.clampCommentCursor(len(m.filteredComments()))
+		m.confirmingDelete = false
+	case m.mode == modeList:
+		m.commentFilter = commentFilter{}
+		m.confirmingDelete = false
+		m.mode = m.listReturn
 	}
 }
 

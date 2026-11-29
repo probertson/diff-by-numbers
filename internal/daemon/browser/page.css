@@ -536,3 +536,19 @@ h2 { font-size: 1rem; }
 .comment p { margin: 0.25rem 0; white-space: pre-wrap; }
 
 .manifest { font-family: var(--mono); font-size: 0.875rem; padding-left: 1.25rem; }
+
+/* The Comment List, which takes the page's place while every window shows
+   it, with the Comment its cursor is on lit as the cursor is on a Step. */
+.comment-list { margin: 1rem 0 0; padding: 0; list-style: none; }
+.comment-list .listed { margin: 0 0 0.75rem; padding: 0.25rem 0.5rem; }
+.comment-list .listed.cursor { background: var(--cursor-bg); }
+.comment-list .listed p { margin: 0 0 0.25rem; }
+.listed-quote {
+  margin: 0 0 0.25rem;
+  padding: 0.25rem 0.6rem;
+  border-left: 3px solid var(--comment);
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+}
+.listed-note { white-space: pre-wrap; }

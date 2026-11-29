@@ -36,7 +36,8 @@ import (
 // and four a TUI posts to, none changing anything of the review itself, which
 // tell dbn where the Reviewer is beside the stop the review holds (pagePlaces):
 //   - /reviews/{review}/screen, its report of a screen dbn holds no stop
-//     for, which the page then names;
+//     for, which the page then names, or of one every window shows
+//     (sharedscreen.go);
 //   - /reviews/{review}/cursor, its report of where its cursor is each time
 //     it moves, which the page brightens (#187) and every other window
 //     follows (heldcursor.go);
@@ -132,27 +133,39 @@ func (d *Daemon) mutate(session *review.Session, w http.ResponseWriter, change f
 	fmt.Fprintln(w, "ok")
 }
 
-// Screen is a screen a TUI reports showing for a review, since dbn holds no
-// stop for some of what the Reviewer can be looking at: the conclusion screen
-// leaves dbn on the last Step, and the Inbox is the window's, not the review's.
-// On any other screen (ScreenReview) the page draws the stop dbn holds.
+// Screen is a screen a window shows for a review beside the stop dbn holds:
+// the conclusion screen, which leaves dbn on the last Step; the Inbox, which
+// is the window's, not the review's; and the screens every window shows at
+// once (sharedScreens). On any other screen (ScreenReview) the page draws the
+// stop dbn holds.
 type Screen string
 
 const (
 	ScreenReview     Screen = "review"
 	ScreenConclusion Screen = "conclusion"
 	ScreenInbox      Screen = "inbox"
+	// ScreenList is the Comment List.
+	ScreenList Screen = "list"
 )
 
-// ScreenWire is the TUI's report of which screen it shows for a review.
+// ScreenWire is which screen a window shows for a review, as a TUI reports
+// it and, for a screen every window shows, as the view hands it on: with
+// what the screen shows, where it shows more than its name (the Comment
+// List's ListWire).
 type ScreenWire struct {
-	Screen Screen `json:"screen"`
+	Screen Screen    `json:"screen"`
+	List   *ListWire `json:"list,omitempty"`
 }
 
 func (s *ScreenWire) check() error {
 	switch s.Screen {
 	case ScreenReview, ScreenConclusion, ScreenInbox:
 		return nil
+	case ScreenList:
+		if s.List == nil {
+			return errors.New("the Comment List is reported with what it shows")
+		}
+		return s.List.check()
 	}
 	return fmt.Errorf("no screen %q", s.Screen)
 }
@@ -216,7 +229,7 @@ func placeOfLine(step, excerpt int, side string, line int) string {
 }
 
 // pagePlaces holds what windows report of where the Reviewer is, beside the
-// stop the review itself holds, for each review: the screen a TUI shows, the
+// stop the review itself holds, for each review: the screen a window shows, the
 // review's cursor and its reading aids. A review never reported is on
 // ScreenReview with no cursor and no reading aids.
 type pagePlaces struct {
@@ -225,7 +238,9 @@ type pagePlaces struct {
 }
 
 type pagePlace struct {
-	screen  Screen
+	screen Screen
+	// list is what the Comment List shows, while every window shows it.
+	list    *ListWire
 	cursor  *ReviewCursorWire
 	reading *ReadingWire
 	// moves counts the changes to the cursor and the reading aids.
@@ -290,16 +305,15 @@ func readReport(w http.ResponseWriter, r *http.Request, what string, report inte
 	return true
 }
 
-// reportScreen takes a TUI's report of which screen it shows for a review, and
-// redraws the review's pages.
+// reportScreen takes a TUI's report of which screen it shows for a review,
+// which every window shows too where it is one they share, and redraws the
+// review's pages.
 func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r *http.Request) {
 	var report ScreenWire
 	if !readReport(w, r, "screen", &report) {
 		return
 	}
-	d.places.update(session.ReviewID(), func(place *pagePlace) { place.screen = report.Screen })
-	d.changed(session.ReviewID())
-	fmt.Fprintln(w, "ok")
+	answerMoves(w, d.showScreen(session.ReviewID(), report))
 }
 
 // browserRoutes adds the Browser App's routes to the daemon's mux.
@@ -351,6 +365,13 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 	}
 	window, _ := d.windows.page(session.ReviewID(), page)
 	questions, chosen, choosing := d.choice(session, page)
+	offered, reRaiseAt, reRaising := d.reRaiseOffer(session, page)
+	if list, ok := d.theList(session); ok && screen == present.ScreenList {
+		_ = d.locked(func() error {
+			ctx.list = newListData(session, view, list)
+			return nil
+		})
+	}
 	switch {
 	case window.composer != nil:
 		open := window.composer
@@ -369,6 +390,10 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 				CarriedOver: question.CarriedOver, Chosen: i == chosen,
 			})
 		}
+	case reRaising:
+		actions := actionContext(view, present.ScreenReRaise, held, onStep, commentHere)
+		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		ctx.reRaise = newReRaiseData(offered, reRaiseAt)
 	default:
 		actions := actionContext(view, screen, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)

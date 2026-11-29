@@ -71,9 +71,10 @@ type Daemon struct {
 	pages pageFeed
 	// places are what windows report of where the Reviewer is on each review,
 	// beside the stop the review holds: the screen shown, which the page names
-	// where dbn holds no stop for it; the review's cursor, which the page
-	// brightens (#187) and every window follows; and its reading aids, which
-	// every window follows too.
+	// where dbn holds no stop for it and every window shows where they share
+	// it (sharedscreen.go); the review's cursor, which the page brightens
+	// (#187) and every window follows; and its reading aids, which every
+	// window follows too.
 	places pagePlaces
 	// windows are what dbn knows of each window open on a review beside where
 	// the Reviewer is: which have a draft open, and what each page's dock
@@ -884,8 +885,14 @@ func (d *Daemon) postRound(_ context.Context, _ *mcp.CallToolRequest, in wireRou
 	}
 	// A Revision Round or a Replacement puts a new Round under every window
 	// open on the review. The cursor and reading aids held were over the Round
-	// it replaces, whose Steps it numbers afresh, so none of them is held over.
-	d.places.update(session.ReviewID(), func(place *pagePlace) { place.cursor, place.reading = nil, nil })
+	// it replaces, whose Steps it numbers afresh, so none of them is held over,
+	// nor a screen every window showed over it.
+	d.places.update(session.ReviewID(), func(place *pagePlace) {
+		place.cursor, place.reading = nil, nil
+		if place.screen.shared() {
+			place.screen, place.list = ScreenReview, nil
+		}
+	})
 	d.windows.newRound(session.ReviewID())
 	d.changed(session.ReviewID())
 	return nil, postResult{

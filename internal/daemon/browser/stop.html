@@ -1,12 +1,13 @@
 {{define "stop" -}}
 <div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}"{{if .Keys}} data-keys="{{.Keys}}"{{end}}>
-{{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else}}
+{{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else if .List}}{{template "list" .List}}{{else}}
 <p class="notice">{{.Notice}}</p>
 {{- end}}
 {{- if .Keybar}}
 <footer class="dock{{if .Open}} open{{end}}">
 {{- with .Composer}}{{template "composer" .}}{{end}}
 {{- with .Choice}}{{template "choice" .}}{{end}}
+{{- with .ReRaise}}{{template "re-raise" .}}{{end}}
 <p class="status" data-status hidden></p>
 {{- with .Keybar}}
 <div class="keybar-row own">{{range .Own}}{{template "hint" .}}{{end}}</div>
@@ -38,6 +39,38 @@
 {{- end}}
 </ol>
 </section>
+{{- end}}
+
+{{define "re-raise" -}}
+<section class="choice">
+<p class="composer-heading">Re-raise a declined or answered Comment</p>
+<ol class="choice-list">
+{{- range .Items}}
+<li{{if .Chosen}} class="chosen"{{end}}><span class="dim">#{{.ID}}  {{.Location}}</span><br><span class="dim">you asked:</span> {{.Note}}<br><span class="dim">{{.Said}}</span> {{.Response}}</li>
+{{- end}}
+</ol>
+</section>
+{{- end}}
+
+{{define "list" -}}
+<header class="step-header">
+<h1>{{.Title}}</h1>
+</header>
+{{- if not .Items}}
+<p class="notice">No Comments to show.</p>
+{{- end}}
+<ol class="comment-list">
+{{- range .Items}}
+<li class="listed{{if .Chosen}} cursor{{end}}">
+<p>{{.Where}}  <span class="dim">{{.Location}}</span></p>
+<blockquote class="listed-quote">{{.Quote}}</blockquote>
+{{- if .More}}
+<p class="dim">… {{.More}} more lines</p>
+{{- end}}
+<p class="listed-note">{{.Note}}</p>
+</li>
+{{- end}}
+</ol>
 {{- end}}
 
 {{define "hint" -}}

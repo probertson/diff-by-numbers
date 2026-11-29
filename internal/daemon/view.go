@@ -391,6 +391,10 @@ type ViewWire struct {
 	Cursor  *ReviewCursorWire `json:"cursor,omitempty"`
 	Reading *ReadingWire      `json:"reading,omitempty"`
 	Moves   int               `json:"moves,omitempty"`
+	// Screen is the screen every window shows, where it is one they share
+	// (sharedScreens), which every window follows as it does the cursor, its
+	// changes counted among Moves; nil on any other.
+	Screen *ScreenWire `json:"screen,omitempty"`
 	// Drafts are the windows with a draft open: a Comment or an Answer being
 	// written, which Hand Off warns of.
 	Drafts []DraftWire `json:"drafts,omitempty"`

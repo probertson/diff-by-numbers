@@ -13,8 +13,9 @@ import (
 func reportingModel(on mode) (model, *[]string) {
 	m, _ := openingModel(on, stepView())
 	reported := &[]string{}
-	m.screenReport = func(reviewID string, screen daemon.Screen) {
-		*reported = append(*reported, reviewID+":"+string(screen))
+	m.screenReport = func(reviewID string, screen daemon.ScreenWire) int {
+		*reported = append(*reported, reviewID+":"+string(screen.Screen))
+		return 0
 	}
 	return m, reported
 }

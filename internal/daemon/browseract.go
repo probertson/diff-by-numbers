@@ -91,25 +91,32 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	present.AnswerChosen:    onPage(answerChosen),
 	present.WithdrawCarried: onPage(withdrawCarried),
 	present.CloseQuestions:  onPage(closeChoice),
+
+	present.List:           openList,
+	present.EditListed:     onPage(editListed),
+	present.WithdrawListed: withdrawListed,
+	present.CloseList:      closeList,
+
+	present.ReRaise:       onPage(openReRaise),
+	present.ReRaiseChosen: onPage(reRaiseChosen),
+	present.CloseReRaise:  onPage(closeReRaise),
 }
 
 // pageLater are actions the page does not offer yet, which it leaves to the
-// TUI until it takes them: each comes off as the page learns to (#214–#218).
+// TUI until it takes them: each comes off as the page learns to (#217, #218).
 var pageLater = map[present.ActionID]bool{
-	present.Expand:  true,
-	present.ReRaise: true, present.Wrap: true, present.Source: true, present.Compare: true,
-	present.EditListed: true, present.WithdrawListed: true, present.CloseList: true,
-	present.ReRaiseChosen: true, present.CloseReRaise: true,
+	present.Expand: true,
+	present.Wrap:   true, present.Source: true, present.Compare: true,
 	present.GoToQuestion: true, present.HandOffAnyway: true, present.CloseCheck: true,
 	present.ReviewRevision: true, present.Resume: true, present.LeaveConclusion: true,
-	present.List: true, present.HandOff: true,
+	present.HandOff: true,
 }
 
 // pageScreens are the screens the page acts on. The conclusion screen and the
 // handed-off one come with Hand Off (#218).
 var pageScreens = []present.Screen{
 	present.ScreenWaiting, present.ScreenOverview, present.ScreenIntro, present.ScreenStep,
-	present.ScreenNote, present.ScreenQuestions,
+	present.ScreenNote, present.ScreenQuestions, present.ScreenList, present.ScreenReRaise,
 }
 
 // pageOffers reports whether the page offers an action: one that is not the
@@ -164,13 +171,17 @@ func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *
 
 // pageScreen is which of present's screens a page shows for a review, or
 // false at the Inbox, where it shows none: a note being written while its
-// composer is open, and the choice of a question while it is choosing one.
+// composer is open, the choice of a question or of a resolution to re-raise
+// while it is choosing one, and otherwise the screen every window shows.
 func (d *Daemon) pageScreen(session *review.Session, page string) (present.Screen, bool) {
 	if held, ok := d.windows.page(session.ReviewID(), page); ok && held.composer != nil {
 		return present.ScreenNote, true
 	}
 	if _, _, ok := d.choice(session, page); ok {
 		return present.ScreenQuestions, true
+	}
+	if _, _, ok := d.reRaiseOffer(session, page); ok {
+		return present.ScreenReRaise, true
 	}
 	var view ViewWire
 	_ = d.locked(func() error {
@@ -188,6 +199,8 @@ func screenOf(view ViewWire, screen Screen) (present.Screen, bool) {
 		return present.ScreenDone, true
 	case screen == ScreenConclusion:
 		return present.ScreenConclusion, true
+	case screen == ScreenList:
+		return present.ScreenList, true
 	case !view.Posted:
 		return present.ScreenWaiting, true
 	case view.Step != nil:
@@ -399,6 +412,7 @@ func actionContext(view ViewWire, screen present.Screen, held cursor.Cursor, onS
 		PreviousRound: view.PreviousRound, SincePreviousRound: view.SincePreviousRound,
 		Questions:   len(here) > 0,
 		CarriedOver: slices.ContainsFunc(here, func(q QuestionWire) bool { return q.CarriedOver }),
+		ReRaisable:  len(reRaisable(view)) > 0,
 	}
 	if screen == present.ScreenStep && onStep {
 		row := held.Current()
@@ -480,6 +494,10 @@ func clicked(action present.Action, text string) hintPart {
 	return hintPart{Text: text, Action: string(action.ID), Key: action.Keys[0]}
 }
 
+// cursorScreens are the screens the arrows move a cursor on: a Step's, and a
+// list's to choose from.
+var cursorScreens = []present.Screen{present.ScreenStep, present.ScreenQuestions, present.ScreenList, present.ScreenReRaise}
+
 // pageKeys are the keys the page takes from the browser on a screen, as a
 // JSON object naming each one's action by its ID: each key whose action, by
 // present's list, the page offers there. Off a Step and a list to choose
@@ -493,7 +511,7 @@ func pageKeys(c present.Context) string {
 			if !ok || !offeredHere(action, c.Screen) {
 				continue
 			}
-			if !slices.Contains([]present.Screen{present.ScreenStep, present.ScreenQuestions}, c.Screen) &&
+			if !slices.Contains(cursorScreens, c.Screen) &&
 				(action.ID == present.Up || action.ID == present.Down) {
 				continue
 			}

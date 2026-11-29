@@ -54,7 +54,8 @@ type pageData struct {
 }
 
 // stopData is what the page draws for where the Reviewer is: a Step, a
-// Chapter's intro or the Overview, or a one-line notice for anywhere else. Key
+// Chapter's intro, the Overview or the Comment List, or a one-line notice for
+// anywhere else. Key
 // names the stop, so the script can tell a move to another stop (scroll to the
 // top) from a redraw of the same one.
 type stopData struct {
@@ -63,6 +64,7 @@ type stopData struct {
 	Step     *stepData
 	Intro    *introData
 	Overview *overviewData
+	List     *listData
 	// Following is the TUI's cursor being on something this stop draws, which
 	// it brightens and dims the rest around (#187).
 	Following bool
@@ -70,31 +72,35 @@ type stopData struct {
 	// takes there, as a JSON object naming each key's action (pageKeys).
 	Keybar *keybarData
 	Keys   string
-	// Composer is what the page's composer is open for, and Choice the
-	// questions it is choosing among, which the dock holds above the keybar;
-	// either is nil when the dock holds neither.
+	// Composer is what the page's composer is open for, Choice the questions
+	// it is choosing among and ReRaise the resolutions it is choosing one to
+	// re-raise from, which the dock holds above the keybar; each is nil when
+	// the dock holds none of it.
 	Composer *composerData
 	Choice   *choiceData
+	ReRaise  *reRaiseData
 }
 
 // Open reports whether anything is open in the dock above the keybar, which
 // sets the dock apart from the page (#205).
-func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil }
+func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil || s.ReRaise != nil }
 
 // pageContext is what a page is drawn with beside the view: where its
 // Documents' images are found, the screen the TUI last reported showing, the
 // places it lights (where the review's cursor is, none before a window has
 // said, or what the page's composer is anchored to), the stop's keybar and the
-// keys the page takes there, which are none at the Inbox, and what its dock
-// holds.
+// keys the page takes there, which are none at the Inbox, the Comment List
+// while every window shows it, and what its dock holds.
 type pageContext struct {
 	images   documentImages
 	screen   Screen
 	lit      []string
 	keybar   *keybarData
 	keys     string
+	list     *listData
 	composer *composerData
 	choice   *choiceData
+	reRaise  *reRaiseData
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
@@ -255,7 +261,7 @@ func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 	}
 	stop := newStopData(label, view, ctx)
 	stop.Keybar, stop.Keys = ctx.keybar, ctx.keys
-	stop.Composer, stop.Choice = ctx.composer, ctx.choice
+	stop.Composer, stop.Choice, stop.ReRaise = ctx.composer, ctx.choice, ctx.reRaise
 	return pageData{
 		Title:       title,
 		Page:        page,
@@ -270,7 +276,8 @@ func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 }
 
 // newStopData is the stop the Reviewer is at: a Step, a Chapter's intro or the
-// Overview, or a notice of where they are for anywhere else. A review handed
+// Overview, the Comment List every window shows in place of any of them, or a
+// notice of where they are for anywhere else. A review handed
 // off is held at its last Step, but the Reviewer has left it, so the page says
 // it was handed off, which dbn knows without the TUI saying.
 func newStopData(label string, view ViewWire, ctx pageContext) stopData {
@@ -283,6 +290,8 @@ func newStopData(label string, view ViewWire, ctx pageContext) stopData {
 		return stopData{Key: "handed-off", Notice: "Handed off to your agent. This page follows its Revision Round when it arrives."}
 	case ctx.screen == ScreenConclusion:
 		return stopData{Key: "conclusion", Notice: "At the end of the review. This page shows each Step as you reach it."}
+	case ctx.list != nil:
+		return stopData{Key: "list", List: ctx.list}
 	}
 	if view.Step != nil {
 		step := newStepData(view, ctx)

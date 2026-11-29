@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"slices"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/probertson/diff-by-numbers/internal/daemon"
@@ -72,43 +73,80 @@ func (m model) openPage() model {
 }
 
 // screen is which of the screens the page tells apart this window shows for
-// the review it has open: the conclusion screen, or anything reached from it,
-// which dbn holds no stop for since it stays on the last Step; or any other,
-// which the page draws from where dbn holds the Reviewer.
-func (m model) screen() daemon.Screen {
-	if m.pastTheLastStep() {
-		return daemon.ScreenConclusion
+// the review it has open: the Comment List, which every window shows, with a
+// note being written from it; the conclusion screen, or anything else reached
+// from it, which dbn holds no stop for since it stays on the last Step; or any
+// other, which the page draws from where dbn holds the Reviewer.
+func (m model) screen() daemon.ScreenWire {
+	switch {
+	case m.mode == modeList || (m.mode == modeNote && m.noteReturn == modeList):
+		list := daemon.ListWire{From: daemon.ScreenReview, At: m.commentCursor}
+		if m.listReturn == modeConclusion {
+			list.From = daemon.ScreenConclusion
+		}
+		if filter := m.commentFilter; filter.active {
+			list.Only = &daemon.ListFilterWire{Repository: filter.repository, File: filter.file}
+			for _, row := range filter.rows {
+				list.Only.Rows = append(list.Only.Rows, daemon.ListedRowWire{Side: row.Side, Line: row.Line})
+			}
+		}
+		return daemon.ScreenWire{Screen: daemon.ScreenList, List: &list}
+	case m.pastTheLastStep():
+		return daemon.ScreenWire{Screen: daemon.ScreenConclusion}
 	}
-	return daemon.ScreenReview
+	return daemon.ScreenWire{Screen: daemon.ScreenReview}
+}
+
+// sameScreen reports whether two windows' screens are the same.
+func sameScreen(a, b daemon.ScreenWire) bool {
+	if a.Screen != b.Screen || (a.List == nil) != (b.List == nil) {
+		return false
+	}
+	if a.List == nil {
+		return true
+	}
+	x, y := *a.List, *b.List
+	if x.From != y.From || x.At != y.At || (x.Only == nil) != (y.Only == nil) {
+		return false
+	}
+	return x.Only == nil || (x.Only.Repository == y.Only.Repository && x.Only.File == y.Only.File &&
+		slices.Equal(x.Only.Rows, y.Only.Rows))
 }
 
 // reportScreenChange tells dbn what changed between the window as it was and
-// as it is: a review set aside for the Inbox, a review opened, or a move to or
-// from the conclusion screen. Nothing else is reported, since the page follows
-// every other move from dbn itself.
-func (m model) reportScreenChange(was model) {
+// as it is: a review set aside for the Inbox, a review opened, a move to or
+// from the conclusion screen, or onto, through or off the Comment List. A
+// poll that put the window on the list or took it off, following another
+// window, says nothing, since dbn already holds what it followed. Nothing else
+// is reported, since the page follows every other move from dbn itself.
+func (m model) reportScreenChange(was model, polled bool) model {
 	if m.screenReport == nil {
-		return
+		return m
 	}
 	before, now := was.client.review, m.client.review
 	if before == now {
-		if now != "" && was.screen() != m.screen() {
-			m.screenReport(now, m.screen())
+		if now == "" || sameScreen(was.screen(), m.screen()) {
+			return m
 		}
-		return
+		if polled && (was.screen().Screen == daemon.ScreenList || m.screen().Screen == daemon.ScreenList) {
+			return m
+		}
+		m.moves = max(m.moves, m.screenReport(now, m.screen()))
+		return m
 	}
 	if before != "" {
-		m.screenReport(before, daemon.ScreenInbox)
+		m.screenReport(before, daemon.ScreenWire{Screen: daemon.ScreenInbox})
 	}
 	if now != "" {
-		m.screenReport(now, m.screen())
+		m.moves = max(m.moves, m.screenReport(now, m.screen()))
 	}
+	return m
 }
 
-// reportScreen tells dbn which screen the window shows for a review. Like an
-// intent, a failure is left for the next poll to surface.
-func (c client) reportScreen(reviewID string, screen daemon.Screen) {
-	c.on(reviewID).report("/screen", daemon.ScreenWire{Screen: screen})
+// reportScreen tells dbn which screen the window shows for a review, answering
+// how many moves the review has had, as reportCursor does.
+func (c client) reportScreen(reviewID string, screen daemon.ScreenWire) int {
+	return c.on(reviewID).reportMove("/screen", screen)
 }
 
 // reportCursor tells dbn where the cursor is on a review, for the review's page
