@@ -496,11 +496,12 @@ func (d *Daemon) serveEvents(session *review.Session, w http.ResponseWriter, r *
 	// page has its answer is never missed.
 	events, unsubscribe := d.pages.subscribe(session.ReviewID())
 	defer unsubscribe()
-	// A page whose stream drops has closed, or lost dbn, and holds no draft
-	// dbn can still save.
+	// A page whose every stream drops has closed, or lost dbn, and holds no
+	// draft dbn can still save.
 	if page := r.URL.Query().Get("page"); page != "" {
+		d.windows.openStream(session.ReviewID(), page)
 		defer func() {
-			d.windows.closePage(session.ReviewID(), page)
+			d.windows.closeStream(session.ReviewID(), page)
 			d.changed(session.ReviewID())
 		}()
 	}

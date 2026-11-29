@@ -155,14 +155,19 @@ func (d *Daemon) act(session *review.Session, action ActionWire) (ActedWire, err
 		return ActedWire{}, fmt.Errorf("%w: the page takes no action %q", errNotHere, action.Action)
 	}
 	screen, ok := d.pageScreen(session, action.Page)
-	if !ok || !offeredHere(listed, screen) {
+	switch {
+	case screen != present.ScreenNote && slices.Equal(listed.Screens, []present.Screen{present.ScreenNote}):
+		// The page's composer, which dbn closed while the page held still.
+		return ActedWire{}, errNoComposer
+	case !ok || !offeredHere(listed, screen):
 		return ActedWire{}, fmt.Errorf("%w: %q is not taken on this screen", errNotHere, action.Action)
 	}
 	return pageHandlers[action.Action](d, session, action)
 }
 
 // serveAction is the page's action route: it reads the action, has act take
-// it, and answers what act says.
+// it, and answers what act says. An action of a composer dbn has closed is
+// answered as gone, which the page takes to let go of its draft.
 func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *http.Request) {
 	var action ActionWire
 	if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
@@ -171,6 +176,9 @@ func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *
 	}
 	acted, err := d.act(session, action)
 	switch {
+	case errors.Is(err, errNoComposer):
+		http.Error(w, err.Error(), http.StatusGone)
+		return
 	case errors.Is(err, errNotHere):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

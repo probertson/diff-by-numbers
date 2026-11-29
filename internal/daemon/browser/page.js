@@ -545,6 +545,18 @@
         }
       })
       .catch(function (error) {
+        // dbn closed the composer while the page held still, for a new
+        // Round or once it lost the page: the page lets go of it and catches
+        // up, keeping what was typed in the status line to copy.
+        if (drafting && error.gone === true) {
+          var typed = composerText();
+          drafting = false;
+          status = typed !== undefined && typed.trim() !== ""
+            ? "dbn closed this draft. What you typed: " + typed
+            : "dbn closed this draft.";
+          redraw();
+          return;
+        }
         status = error.message;
         showStatus();
       });

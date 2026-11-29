@@ -102,6 +102,20 @@ func TestARedrawLeavesWhatIsTypedInTheComposer(t *testing.T) {
 	}
 }
 
+func TestSavingADraftDbnClosedLetsGoOfItAndShowsWhatWasTyped(t *testing.T) {
+	server, reviewID, ctx := onALongFile(t)
+	openComposer(t, ctx)
+	do(t, ctx, chromedp.KeyEvent("NOTE-typed"))
+
+	// The page loses dbn, which lets go of its draft.
+	server.CloseClientConnections()
+	draftsGone(t, server.URL, reviewID)
+	do(t, ctx, chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(chromedp.ModifierCtrl)))
+
+	waitFor(t, ctx, `document.querySelector("[data-composer]") === null && document.querySelector(".stop[data-keys]") !== null`)
+	waitFor(t, ctx, `document.querySelector("[data-status]").textContent.indexOf("NOTE-typed") >= 0`)
+}
+
 func TestADraggedSelectionIsNotWhatACommentIsOn(t *testing.T) {
 	server, reviewID, ctx := onALongFile(t)
 	// As a drag would leave it: line 7's text selected in the browser.

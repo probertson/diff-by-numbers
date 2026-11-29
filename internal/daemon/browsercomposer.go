@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"slices"
@@ -49,16 +51,16 @@ func (r *DraftReportWire) check() error {
 // cursor they share: which have a draft open, and what each page's dock holds.
 type windows struct {
 	mu sync.Mutex
-	// pages counts the pages dbn has given an id, which names the next.
-	pages int
-	of    map[string]map[string]*window
+	of map[string]map[string]*window
 }
 
 // window is one window open on a review: a page, or a TUI window that has
 // reported a draft. A TUI window's draft is what it reports; a page's is its
 // composer, and the page may instead be choosing an Agent Question to answer
 // or a resolution to re-raise. checking is the item of the Hand Off check a
-// page is on, while the check is open (browserhandoff.go).
+// page is on, while the check is open (browserhandoff.go). streams counts a
+// page's change streams open: a page reconnecting opens its next before dbn
+// sees the last one drop.
 type window struct {
 	page      bool
 	drafting  bool
@@ -66,6 +68,7 @@ type window struct {
 	choosing  *questionChoice
 	reRaising *reRaiseChoice
 	checking  int
+	streams   int
 }
 
 // composer is what a page's composer is open for: a new Comment on an Anchor,
@@ -91,12 +94,15 @@ type questionChoice struct {
 	at              int
 }
 
-// newPage gives a page opened on a review the id it acts and follows under.
+// newPage gives a page opened on a review the id it acts and follows under:
+// a random one, since following under a page's id lets go of its draft when
+// the stream closes, and any website can open one.
 func (w *windows) newPage(reviewID string) string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	id := "page-" + hex.EncodeToString(b)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pages++
-	id := fmt.Sprintf("page-%d", w.pages)
 	w.on(reviewID)[id] = &window{page: true}
 	return id
 }
@@ -148,10 +154,37 @@ func (w *windows) reportDraft(reviewID string, report DraftReportWire) {
 	windows[report.Window] = &window{drafting: true}
 }
 
-// closePage lets go of a page's draft, and anything else its dock holds, once
-// its change stream drops: a page closed or lost holds no draft.
-func (w *windows) closePage(reviewID, id string) {
-	w.changePage(reviewID, id, func(held *window) { held.composer, held.choosing, held.reRaising = nil, nil, nil })
+// openStream counts a change stream a page opened, which knows the page again
+// if dbn let go of it while it was reconnecting.
+func (w *windows) openStream(reviewID, id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	windows := w.on(reviewID)
+	held, ok := windows[id]
+	if !ok {
+		held = &window{page: true}
+		windows[id] = held
+	}
+	if held.page {
+		held.streams++
+	}
+}
+
+// closeStream counts a page's change stream closed and, once it has none
+// open, lets go of the page, with its draft and anything else its dock
+// holds: a page closed or lost holds no draft. A stream that drops while the
+// page follows on a newer one leaves the page alone.
+func (w *windows) closeStream(reviewID, id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	held, ok := w.of[reviewID][id]
+	if !ok || !held.page {
+		return
+	}
+	held.streams--
+	if held.streams <= 0 {
+		delete(w.of[reviewID], id)
+	}
 }
 
 // leaveChoices closes every page's choice on a review, of a question to

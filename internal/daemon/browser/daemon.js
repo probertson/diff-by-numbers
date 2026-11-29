@@ -12,6 +12,8 @@ var daemon = (function () {
   // the key that named it, with the text the composer sends in saving, or the
   // place the hover button comments on, and gives what dbn answered: what to
   // tell the Reviewer, any text to copy, and whether the composer is open.
+  // An action dbn refuses because it closed the page's composer fails with
+  // an error marked gone.
   function act(action, key, text, place) {
     return fetch(body.getAttribute("data-action-url"), {
       method: "POST",
@@ -21,7 +23,9 @@ var daemon = (function () {
     }).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
-          throw new Error(text.trim() || "dbn answered " + response.status + ".");
+          var error = new Error(text.trim() || "dbn answered " + response.status + ".");
+          error.gone = response.status === 410;
+          throw error;
         });
       }
       return response.json();

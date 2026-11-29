@@ -255,6 +255,82 @@ func TestATUIWindowsDraftIsListed(t *testing.T) {
 	}
 }
 
+// followAs opens a page's change stream, as the page does once it loads, and
+// answers the function that closes it.
+func followAs(t *testing.T, baseURL, reviewID, page string) func() {
+	t.Helper()
+	ctx, closeStream := context.WithCancel(context.Background())
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, reviewURL(baseURL, reviewID)+"/page/events?page="+page, nil)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		closeStream()
+		t.Fatalf("GET /page/events: %v", err)
+	}
+	t.Cleanup(func() { response.Body.Close() })
+	return closeStream
+}
+
+// draftsGone waits until the review lists no window with a draft open.
+func draftsGone(t *testing.T, baseURL, reviewID string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); len(polledView(t, baseURL, reviewID).Drafts) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("expected no draft listed")
+		}
+	}
+}
+
+func TestAStaleStreamClosingLeavesTheDraftOfAPageStillFollowing(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	closeStale := followAs(t, server.URL, reviewID, page)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	t.Cleanup(followAs(t, server.URL, reviewID, page))
+	events := follow(t, server.URL, reviewID)
+
+	closeStale()
+
+	// The stale stream's closing tells the review's pages once it is done.
+	if got := nextEvent(events); got != "redraw" {
+		t.Fatalf("expected a redraw once the stale stream closed, got %q", got)
+	}
+	if drafts := polledView(t, server.URL, reviewID).Drafts; len(drafts) != 1 || drafts[0].Window != page {
+		t.Errorf("expected the page still following to keep its draft, got %+v", drafts)
+	}
+}
+
+func TestSavingADraftDbnClosedSaysSo(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	closeStream := followAs(t, server.URL, reviewID, page)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	closeStream()
+	draftsGone(t, server.URL, reviewID)
+
+	_, status := pageAct(t, server.URL, reviewID, daemon.ActionWire{Action: present.Save, Page: page, Text: "NOTE-late"})
+
+	if status != http.StatusGone {
+		t.Errorf("expected saving a closed draft answered as gone, got %d", status)
+	}
+}
+
+func TestAPagesIDCannotBeGuessedFromAnothers(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+
+	first, second := openPage(t, server.URL, reviewID), openPage(t, server.URL, reviewID)
+
+	random := regexp.MustCompile(`^page-[0-9a-f]{32}$`)
+	if !random.MatchString(first) || !random.MatchString(second) || first == second {
+		t.Errorf("expected each page given 128 random bits of id, got %q and %q", first, second)
+	}
+}
+
 func TestAPagesDraftGoesWhenItsChangeStreamCloses(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	t.Cleanup(server.Close)
