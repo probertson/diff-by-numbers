@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func openComposer(t *testing.T, ctx context.Context) {
 func commentsBy(t *testing.T, baseURL, reviewID string, want int) []daemon.CommentWire {
 	t.Helper()
 	var comments []daemon.CommentWire
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(budget); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if comments = polledView(t, baseURL, reviewID).Comments; len(comments) == want {
 			return comments
 		}
@@ -76,12 +77,14 @@ func TestKeysTypedInTheComposerDoNotMoveTheCursor(t *testing.T) {
 
 	do(t, ctx, chromedp.KeyEvent("jjk v"), chromedp.KeyEvent(kb.ArrowDown))
 
-	time.Sleep(300 * time.Millisecond) // for a move the keys must not have made
-	if after := polledView(t, server.URL, reviewID).Moves; after != before {
-		t.Errorf("expected keys typed in the composer to move nothing, got %d moves after %d", after, before)
-	}
 	if text := eval[string](t, ctx, `document.querySelector("[data-composer]").value`); text != "jjk v" {
 		t.Errorf("expected the keys typed into the composer, got %q", text)
+	}
+	// Canceling is an action taken after any the keys would have made.
+	do(t, ctx, chromedp.KeyEvent(kb.Escape))
+	waitFor(t, ctx, `document.querySelector("[data-composer]") === null`)
+	if after := polledView(t, server.URL, reviewID).Moves; after != before {
+		t.Errorf("expected keys typed in the composer to move nothing, got %d moves after %d", after, before)
 	}
 }
 
@@ -89,11 +92,13 @@ func TestARedrawLeavesWhatIsTypedInTheComposer(t *testing.T) {
 	server, reviewID, ctx := onALongFile(t)
 	openComposer(t, ctx)
 	do(t, ctx, chromedp.KeyEvent("NOTE-kept"))
+	fetched := eval[float64](t, ctx, stopsFetched)
 
 	report(t, server.URL, reviewID, "/cursor", onNewLine(9))
 	httpPostJSON(t, reviewURL(server.URL, reviewID)+"/draft", daemon.DraftReportWire{Window: "WINDOW-tui", Open: true})
 
-	time.Sleep(300 * time.Millisecond) // for the redraws to arrive
+	// Both redraws, the cursor's and the draft's, fetch the stop.
+	waitFor(t, ctx, fmt.Sprintf("%s >= %v", stopsFetched, fetched+2))
 	if text := eval[string](t, ctx, `document.querySelector("[data-composer]").value`); text != "NOTE-kept" {
 		t.Errorf("expected what was typed kept through a redraw, got %q", text)
 	}

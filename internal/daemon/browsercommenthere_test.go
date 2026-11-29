@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
@@ -135,8 +134,7 @@ func hover(t *testing.T, ctx context.Context, selector string) {
 // with its page open in Chrome.
 func onANewDocumentInChrome(t *testing.T, document string) (server *httptest.Server, reviewID string, ctx context.Context) {
 	t.Helper()
-	server = httptest.NewServer(daemon.New().Handler())
-	t.Cleanup(server.Close)
+	server = pageServer(t)
 	// After the server, so that the tab closes first: the server waits on the
 	// change stream the page holds open.
 	ctx = inChrome(t)
@@ -188,7 +186,7 @@ func TestAClickBesideTheCommentButtonDoesNothing(t *testing.T) {
 	x, y := centerOf(t, ctx, `.row[data-line="3"] .text`)
 	do(t, ctx, chromedp.MouseClickXY(x, y))
 
-	time.Sleep(300 * time.Millisecond) // for a move or composer the click must not have made
+	settle(t, ctx) // for a move or composer the click must not have made
 	if view := polledView(t, server.URL, reviewID); view.Cursor != nil || len(view.Drafts) != 0 {
 		t.Errorf("expected a click on the content to do nothing, got %+v and %+v", view.Cursor, view.Drafts)
 	}
@@ -202,7 +200,7 @@ func TestADragAcrossABlockNeverPicksUpTheCommentButton(t *testing.T) {
 	_, _, ctx := onANewDocumentInChrome(t, "# Retry policy\n\nRetries are capped at three.\n\nEach waits twice as long.\n")
 	// The page draws the stop again on reaching dbn, which would end a
 	// selection made before it.
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, ctx, stopsFetched+" >= 1")
 	// From the start of the first block's text into the next, which the
 	// button would show for.
 	from := eval[[]float64](t, ctx, `(function () {

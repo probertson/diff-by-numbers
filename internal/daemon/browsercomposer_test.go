@@ -316,7 +316,7 @@ func followAs(t *testing.T, baseURL, reviewID, page string) func() {
 // draftsGone waits until the review lists no window with a draft open.
 func draftsGone(t *testing.T, baseURL, reviewID string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); len(polledView(t, baseURL, reviewID).Drafts) > 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(budget); len(polledView(t, baseURL, reviewID).Drafts) > 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("expected no draft listed")
 		}

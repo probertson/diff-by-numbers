@@ -19,8 +19,7 @@ import (
 // its page open in Chrome.
 func onALongFile(t *testing.T) (server *httptest.Server, reviewID string, ctx context.Context) {
 	t.Helper()
-	server = httptest.NewServer(daemon.New().Handler())
-	t.Cleanup(server.Close)
+	server = pageServer(t)
 	// After the server, so that the tab closes first: the server waits on the
 	// change stream the page holds open.
 	ctx = inChrome(t)
@@ -55,7 +54,7 @@ func onALongFile(t *testing.T) (server *httptest.Server, reviewID string, ctx co
 func eventually(t *testing.T, baseURL, reviewID string, want func(*daemon.ReviewCursorWire) bool) {
 	t.Helper()
 	var held *daemon.ReviewCursorWire
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(budget); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if held = polledView(t, baseURL, reviewID).Cursor; want(held) {
 			return
 		}
@@ -112,7 +111,7 @@ func TestAClickOnThePagesContentDoesNothing(t *testing.T) {
 
 	do(t, ctx, chromedp.Click(chromedp.CSS(`.row[data-line="3"] .text`)))
 
-	time.Sleep(300 * time.Millisecond) // for a move the click must not have made
+	settle(t, ctx) // for a move the click must not have made
 	if held := polledView(t, server.URL, reviewID).Cursor; held != nil {
 		t.Errorf("expected a click on the content not to move the cursor, got %+v", held)
 	}
@@ -132,7 +131,6 @@ func TestWWrapsThePagesCodeLinesAndChangesNothingOfTheReview(t *testing.T) {
 	do(t, ctx, chromedp.KeyEvent("w"))
 
 	waitFor(t, ctx, `document.body.classList.contains("wrap-lines") && document.querySelector("[data-wrap-lines]").checked`)
-	time.Sleep(300 * time.Millisecond) // for a change the key must not have made
 	if view := polledView(t, server.URL, reviewID); view.Moves != 0 || view.Reading != nil || view.Cursor != nil {
 		t.Errorf("expected wrapping to change nothing dbn holds, got %d moves, reading aids %+v and cursor %+v", view.Moves, view.Reading, view.Cursor)
 	}
@@ -148,7 +146,7 @@ func TestThePageFollowsAMoveTheTUIReports(t *testing.T) {
 
 	// Reported until the page shows it, since the page may not be following
 	// the change stream yet when the first report is made.
-	for deadline := time.Now().Add(5 * time.Second); !eval[bool](t, ctx, lit); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(budget); !eval[bool](t, ctx, lit); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("expected the page to brighten the line the TUI's cursor moved to")
 		}
