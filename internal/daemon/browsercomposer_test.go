@@ -148,10 +148,38 @@ func TestThePageWithdrawsACarriedOverQuestion(t *testing.T) {
 	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
 	pageWrites(t, server.URL, posted.ReviewID, page, present.Down, "")
 	pageWrites(t, server.URL, posted.ReviewID, page, present.WithdrawCarried, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Confirm, "")
 
 	questions := polledView(t, server.URL, posted.ReviewID).Questions
 	if len(questions) != 1 || questions[0].Text != "QUESTION-kept" {
 		t.Errorf("expected only the second question withdrawn, got %+v", questions)
+	}
+}
+
+func TestWithdrawingACarriedOverQuestionAsksFirst(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	root := featureRepo(t)
+	posted := postRound(t, server.URL, askingOnStep1(root, "QUESTION-kept"))
+	answer(t, reviewURL(server.URL, posted.ReviewID), 1, "ANSWER-kept")
+	replacement := minimalRound(root)
+	replacement["replaces"] = posted.ReviewID
+	postRound(t, server.URL, replacement)
+	page := openPage(t, server.URL, posted.ReviewID)
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+
+	pageWrites(t, server.URL, posted.ReviewID, page, present.WithdrawCarried, "")
+
+	out := pageStop(t, server.URL, posted.ReviewID, page)
+	if asked := promptOf(out); asked != "Withdraw this carried-over question and its Answer? (y/n)" {
+		t.Errorf("expected the dock to ask as the TUI does, got %q in:\n%s", asked, out)
+	}
+	if !strings.Contains(out, "QUESTION-kept") {
+		t.Errorf("expected the question asked about still shown, got:\n%s", out)
+	}
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Decline, "")
+	if questions := polledView(t, server.URL, posted.ReviewID).Questions; len(questions) != 1 {
+		t.Errorf("expected the question kept once the y/n is answered no, got %+v", questions)
 	}
 }
 

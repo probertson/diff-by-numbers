@@ -11,6 +11,9 @@
 {{- with .Check}}{{template "check" .}}{{end}}
 <p class="status" data-status hidden></p>
 {{- with .Keybar}}
+{{- with .Prompt}}
+<p class="prompt">{{.}}</p>
+{{- end}}
 <div class="keybar-row own">{{range .Own}}{{template "hint" .}}{{end}}</div>
 <div class="keybar-row persistent">{{range .Persistent}}{{template "hint" .}}{{end}}</div>
 {{- end}}

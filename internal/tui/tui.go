@@ -1219,29 +1219,7 @@ func (m model) updateNote(msg tea.Msg) (tea.Model, tea.Cmd) {
 	key, isKey := msg.(tea.KeyMsg)
 	if isKey {
 		if m.confirmingDelete {
-			switch readConfirm(key.String()) {
-			case confirmProceed:
-				id := m.editingID
-				m.confirmingDelete = false
-				m.editingID = 0
-				m.writing = noteEditor{}
-				m.mode = m.noteReturn // matches esc: back to wherever the edit began
-				m.note.Blur()
-				m.client.withdraw(id)
-				if m.noteReturn == modeList {
-					// The List has no status row, so a message set here would go
-					// unseen and then surface on the next Step. The List is also one
-					// entry shorter now, which can leave the cursor past its end.
-					m.status = ""
-					m.clampCommentCursor(len(m.filteredComments()) - 1)
-				} else {
-					m.status = "Comment deleted"
-				}
-				return m, m.refresh()
-			case confirmCancel:
-				m.confirmingDelete = false // cancel back into editing, note intact
-			}
-			return m, nil // confirmIgnore lands here — swallowed, still armed
+			return m.answerConfirm(key.String())
 		}
 		if action, ok := present.ActionFor(present.ScreenNote, key.String()); ok {
 			return handlers[action.ID](m, keyPress{screen: present.ScreenNote, key: key.String(), msg: msg})
@@ -1253,26 +1231,66 @@ func (m model) updateNote(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) updateList(key string) (tea.Model, tea.Cmd) {
-	list := m.filteredComments()
 	if m.confirmingDelete {
 		// The armed confirm intercepts esc too, so it cancels the delete rather
 		// than falling through to the List's esc-exits-to-review.
-		switch readConfirm(key) {
-		case confirmProceed:
-			if m.commentCursor < len(list) {
-				m.client.withdraw(list[m.commentCursor].ID)
-				if m.commentCursor > 0 {
-					m.commentCursor--
-				}
-			}
-			m.confirmingDelete = false
-			return m, m.refresh()
-		case confirmCancel:
-			m.confirmingDelete = false
-		}
-		return m, nil // confirmIgnore lands here — swallowed, still armed
+		return m.answerConfirm(key)
 	}
 	return m.act(keyPress{screen: present.ScreenList, key: key})
+}
+
+// answerConfirm takes a key while a y/n is armed: y or n (or esc), by
+// present's list, and nothing else, which is swallowed with the y/n still
+// armed.
+func (m model) answerConfirm(key string) (tea.Model, tea.Cmd) {
+	if _, ok := present.ActionFor(present.ScreenConfirm, key); !ok {
+		return m, nil
+	}
+	return m.act(keyPress{screen: present.ScreenConfirm, key: key})
+}
+
+// confirmed takes what an armed y/n asked once it is answered y: deleting the
+// Comment being edited, or withdrawing the Comment the List is on or the
+// carried-over question chosen.
+func (m model) confirmed() (tea.Model, tea.Cmd) {
+	m.confirmingDelete = false
+	switch m.mode {
+	case modeNote:
+		id := m.editingID
+		m.editingID = 0
+		m.writing = noteEditor{}
+		m.mode = m.noteReturn // matches esc: back to wherever the edit began
+		m.note.Blur()
+		m.client.withdraw(id)
+		if m.noteReturn == modeList {
+			// The List has no status row, so a message set here would go
+			// unseen and then surface on the next Step. The List is also one
+			// entry shorter now, which can leave the cursor past its end.
+			m.status = ""
+			m.clampCommentCursor(len(m.filteredComments()) - 1)
+		} else {
+			m.status = "Comment deleted"
+		}
+		return m, m.refresh()
+	case modeList:
+		if list := m.filteredComments(); m.commentCursor < len(list) {
+			m.client.withdraw(list[m.commentCursor].ID)
+			if m.commentCursor > 0 {
+				m.commentCursor--
+			}
+		}
+		return m, m.refresh()
+	case modeQuestions:
+		if here := m.questionsHere(); m.questionCursor < len(here) {
+			if refusal := m.client.withdrawQuestion(here[m.questionCursor].ID); refusal != "" {
+				m.status = refusal
+				return m, nil
+			}
+		}
+		m.mode = modeReview
+		return m, m.refresh()
+	}
+	return m, nil
 }
 
 func (m model) updateReraise(key string) (tea.Model, tea.Cmd) {
@@ -1621,7 +1639,7 @@ func (m model) inboxKeys() string {
 
 // deleteConfirmPrompt is the inline y/n guard the edit screen and the List both
 // show as an accent toast above the keybar while a delete is armed.
-const deleteConfirmPrompt = "Delete this Comment? (y/n)"
+const deleteConfirmPrompt = present.DeleteCommentPrompt
 
 // confirmChoice is how a keystroke lands while an inline delete confirm is armed.
 type confirmChoice int

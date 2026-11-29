@@ -139,17 +139,32 @@ func editListed(d *Daemon, session *review.Session, action ActionWire) (ActedWir
 	return d.openComposer(session, action.Page, opened), nil
 }
 
-// withdrawListed withdraws the Comment the list's cursor is on, and moves the
-// cursor up onto the one before it, as the TUI's list does.
-func withdrawListed(d *Daemon, session *review.Session, _ ActionWire) (ActedWire, error) {
+// askWithdrawListed asks whether to withdraw the Comment the list's cursor is
+// on, as the TUI's list asks.
+func askWithdrawListed(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	list, _ := d.theList(session)
+	var shown []CommentWire
+	at := 0
+	_ = d.locked(func() error {
+		shown, at = listed(toViewWire(session.View()), list)
+		return nil
+	})
+	if len(shown) == 0 {
+		return ActedWire{}, nil
+	}
+	d.ask(session, action.Page, confirmation{prompt: present.DeleteCommentPrompt, comment: shown[at].ID})
+	return ActedWire{}, nil
+}
+
+// withdrawListed withdraws a Comment on the list, the y/n asked of it
+// answered, and moves the list's cursor up onto the one before where it is,
+// as the TUI's list does.
+func withdrawListed(d *Daemon, session *review.Session, comment int) (ActedWire, error) {
 	list, _ := d.theList(session)
 	withdrawn := false
 	err := d.locked(func() error {
-		shown, at := listed(toViewWire(session.View()), list)
-		if len(shown) == 0 {
-			return nil
-		}
-		if err := session.WithdrawComment(shown[at].ID); err != nil {
+		_, at := listed(toViewWire(session.View()), list)
+		if err := session.WithdrawComment(comment); err != nil {
 			return err
 		}
 		list.At, withdrawn = max(at-1, 0), true

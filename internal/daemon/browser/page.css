@@ -96,6 +96,8 @@ main {
   font-size: 0.8125rem;
 }
 .dock .status { margin: 0 0 0.25rem; color: var(--warn); }
+/* A y/n, asked above the keybar as the TUI asks it. */
+.dock .prompt { margin: 0 0 0.25rem; color: var(--accent); font-weight: bold; }
 .keybar-row.persistent { color: var(--dim); }
 .keybar-row:empty { display: none; }
 .keybar-row .hint:not(:last-child)::after { content: "  ·  "; white-space: pre; color: var(--dim); }

@@ -96,10 +96,12 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	present.AnswerChosen:    onPage(answerChosen),
 	present.WithdrawCarried: onPage(withdrawCarried),
 	present.CloseQuestions:  onPage(closeChoice),
+	present.Confirm:         onPage(confirm),
+	present.Decline:         onPage(decline),
 
 	present.List:           openList,
 	present.EditListed:     onPage(editListed),
-	present.WithdrawListed: withdrawListed,
+	present.WithdrawListed: onPage(askWithdrawListed),
 	present.CloseList:      closeList,
 
 	present.ReRaise:       onPage(openReRaise),
@@ -126,7 +128,7 @@ var pageHandlers = map[present.ActionID]pageHandler{
 var pageScreens = []present.Screen{
 	present.ScreenWaiting, present.ScreenOverview, present.ScreenIntro, present.ScreenStep,
 	present.ScreenConclusion, present.ScreenNote, present.ScreenHandOffCheck, present.ScreenQuestions,
-	present.ScreenList, present.ScreenReRaise, present.ScreenDone,
+	present.ScreenList, present.ScreenReRaise, present.ScreenDone, present.ScreenConfirm,
 }
 
 // pageOffers reports whether the page offers an action: any that is not the
@@ -192,11 +194,17 @@ func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *
 
 // pageScreen is which of present's screens a page shows for a review, or
 // false at the Inbox, where it shows none: a note being written while its
-// composer is open, the choice of a question or of a resolution to re-raise
-// while it is choosing one, and otherwise the screen every window shows.
+// composer is open, a y/n while it asks one, the choice of a question or of a
+// resolution to re-raise while it is choosing one, and otherwise the screen
+// every window shows.
 func (d *Daemon) pageScreen(session *review.Session, page string) (present.Screen, bool) {
-	if held, ok := d.windows.page(session.ReviewID(), page); ok && held.composer != nil {
-		return present.ScreenNote, true
+	if held, ok := d.windows.page(session.ReviewID(), page); ok {
+		switch {
+		case held.composer != nil:
+			return present.ScreenNote, true
+		case held.confirming != nil:
+			return present.ScreenConfirm, true
+		}
 	}
 	if _, _, ok := d.choice(session, page); ok {
 		return present.ScreenQuestions, true
@@ -431,9 +439,11 @@ func offeredHere(action present.Action, screen present.Screen) bool {
 }
 
 // keybarData is the keybar docked under a stop: the hints of the screen's own
-// row, and of the persistent row under it, as the TUI's reads.
+// row, and of the persistent row under it, as the TUI's reads, and the y/n it
+// asks above them, if any, as the TUI asks it above its keybar.
 type keybarData struct {
 	Own, Persistent []hintData
+	Prompt          string
 }
 
 // hintData is one hint of the keybar. Each part is a key that takes an action

@@ -43,6 +43,8 @@ const (
 	AnswerChosen    ActionID = "answer-chosen"
 	WithdrawCarried ActionID = "withdraw-carried"
 	CloseQuestions  ActionID = "close-questions"
+	Confirm         ActionID = "confirm"
+	Decline         ActionID = "decline"
 	ReviewRevision  ActionID = "review-revision"
 	Resume          ActionID = "resume"
 	Back            ActionID = "back"
@@ -83,6 +85,16 @@ const (
 	ScreenQuestions
 	// ScreenDone is the handed-off screen.
 	ScreenDone
+	// ScreenConfirm is a y/n asked before something is deleted or withdrawn,
+	// over the screen it was asked on.
+	ScreenConfirm
+)
+
+// The y/n a surface asks before deleting or withdrawing what it cannot get
+// back.
+const (
+	DeleteCommentPrompt    = "Delete this Comment? (y/n)"
+	WithdrawQuestionPrompt = "Withdraw this carried-over question and its Answer? (y/n)"
 )
 
 // The screens of a Review that move through its Round, where the review's own
@@ -392,6 +404,11 @@ var Actions = []Action{
 		shown: on(ScreenQuestions), when: func(c Context) bool { return c.CarriedOver },
 	},
 	{ID: CloseQuestions, Keys: []string{"esc", "q", "a"}, Screens: on(ScreenQuestions), Key: "<esc>", Label: "back", shown: on(ScreenQuestions)},
+
+	// Only y and n (or esc) answer the y/n: every other key is ignored, so a
+	// stray press neither deletes nor leaks through to the screen under it.
+	{ID: Confirm, Keys: []string{"y"}, Screens: on(ScreenConfirm), Key: "y", Label: "yes", shown: on(ScreenConfirm)},
+	{ID: Decline, Keys: []string{"n", "esc"}, Screens: on(ScreenConfirm), Key: "n", Label: "no", shown: on(ScreenConfirm)},
 
 	{
 		ID: ReviewRevision, Keys: []string{"enter"}, Screens: on(ScreenDone), Key: "enter", Label: "review revision",

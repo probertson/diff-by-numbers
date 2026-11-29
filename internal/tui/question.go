@@ -193,23 +193,8 @@ func (m model) answer() (tea.Model, tea.Cmd) {
 // updateQuestions drives the choice between several Agent Questions on one
 // Step, or on the Round.
 func (m model) updateQuestions(key string) (tea.Model, tea.Cmd) {
-	here := m.questionsHere()
 	if m.confirmingDelete {
-		switch readConfirm(key) {
-		case confirmProceed:
-			m.confirmingDelete = false
-			if m.questionCursor < len(here) {
-				if refusal := m.client.withdrawQuestion(here[m.questionCursor].ID); refusal != "" {
-					m.status = refusal
-					return m, nil
-				}
-			}
-			m.mode = modeReview
-			return m, m.refresh()
-		case confirmCancel:
-			m.confirmingDelete = false
-		}
-		return m, nil // confirmIgnore lands here — swallowed, still armed
+		return m.answerConfirm(key)
 	}
 	m.status = ""
 	return m.act(keyPress{screen: present.ScreenQuestions, key: key})
@@ -217,7 +202,7 @@ func (m model) updateQuestions(key string) (tea.Model, tea.Cmd) {
 
 // withdrawQuestionPrompt is the inline y/n guard on withdrawing a carried-over
 // question.
-const withdrawQuestionPrompt = "Withdraw this carried-over question and its Answer? (y/n)"
+const withdrawQuestionPrompt = present.WithdrawQuestionPrompt
 
 // carriedOverQuestions draws the answered questions a replacement kept on the
 // Overview: they belong to no Step of this Round, and the Reviewer may withdraw

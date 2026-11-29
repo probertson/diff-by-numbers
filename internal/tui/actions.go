@@ -22,8 +22,9 @@ type handler func(m model, press keyPress) (tea.Model, tea.Cmd)
 
 // handlers is how the TUI takes each action in present's list. A key inside a
 // Review names its action from the list and is taken here, so what the keybar
-// offers and what the keys do come from the one list. Only an armed y/n and
-// the text typed into a note are read as keys rather than actions.
+// offers and what the keys do come from the one list, an armed y/n's answer
+// included. Only the text typed into a note is read as keys rather than
+// actions.
 var handlers = map[present.ActionID]handler{
 	present.Continue: advance,
 	present.Advance:  advance,
@@ -250,6 +251,12 @@ var handlers = map[present.ActionID]handler{
 	},
 	present.CloseQuestions: func(m model, _ keyPress) (tea.Model, tea.Cmd) {
 		m.mode = modeReview
+		return m, nil
+	},
+
+	present.Confirm: func(m model, _ keyPress) (tea.Model, tea.Cmd) { return m.confirmed() },
+	present.Decline: func(m model, _ keyPress) (tea.Model, tea.Cmd) {
+		m.confirmingDelete = false // back to what was asked over, a note intact
 		return m, nil
 	},
 }

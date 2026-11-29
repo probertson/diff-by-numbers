@@ -1,7 +1,9 @@
 package daemon_test
 
 import (
+	"html"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +61,7 @@ func TestThePageEditsAndWithdrawsTheCommentChosenOnTheList(t *testing.T) {
 	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-second-edited")
 	edited := polledView(t, server.URL, reviewID).Comments
 	pageWrites(t, server.URL, reviewID, page, present.WithdrawListed, "")
+	pageWrites(t, server.URL, reviewID, page, present.Confirm, "")
 
 	if len(edited) != 2 || edited[1].Note != "NOTE-second-edited" {
 		t.Errorf("expected the second Comment edited, got %+v", edited)
@@ -69,6 +72,60 @@ func TestThePageEditsAndWithdrawsTheCommentChosenOnTheList(t *testing.T) {
 	}
 	if view.Screen == nil || view.Screen.Screen != daemon.ScreenList {
 		t.Errorf("expected every window still on the Comment List after editing and withdrawing from it, got %+v", view.Screen)
+	}
+}
+
+// promptOf is the y/n a stop's dock asks, or "" for none.
+func promptOf(out string) string {
+	asked := regexp.MustCompile(`<p class="prompt">(.*?)</p>`).FindStringSubmatch(out)
+	if asked == nil {
+		return ""
+	}
+	return html.UnescapeString(asked[1])
+}
+
+func TestWithdrawingFromTheListAsksFirst(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	raisedOnTheGuard(t, server.URL, reviewID, page, "NOTE-listed")
+	pageWrites(t, server.URL, reviewID, page, present.List, "")
+
+	pageWrites(t, server.URL, reviewID, page, present.WithdrawListed, "")
+
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 1 {
+		t.Errorf("expected nothing withdrawn before the y/n is answered, got %+v", comments)
+	}
+	out := pageStop(t, server.URL, reviewID, page)
+	if asked := promptOf(out); asked != "Delete this Comment? (y/n)" {
+		t.Errorf("expected the dock to ask as the TUI does, got %q in:\n%s", asked, out)
+	}
+	if _, persistent := keybarOf(t, out); strings.Join(persistent, ", ") != "y yes, n no" {
+		t.Errorf("expected the keybar to offer only the y/n's answers, got %q", persistent)
+	}
+}
+
+func TestAnsweringNoKeepsTheCommentOnTheList(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	raisedOnTheGuard(t, server.URL, reviewID, page, "NOTE-listed")
+	pageWrites(t, server.URL, reviewID, page, present.List, "")
+	pageWrites(t, server.URL, reviewID, page, present.WithdrawListed, "")
+
+	pageWrites(t, server.URL, reviewID, page, present.Decline, "")
+
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 1 {
+		t.Errorf("expected the Comment kept, got %+v", comments)
+	}
+	out := pageStop(t, server.URL, reviewID, page)
+	if asked := promptOf(out); asked != "" {
+		t.Errorf("expected the y/n gone once answered, got %q", asked)
+	}
+	if _, persistent := keybarOf(t, out); strings.Join(persistent, ", ") != "↑/↓ move, e edit, d withdraw, <esc> back" {
+		t.Errorf("expected the list's keybar back, got %q", persistent)
 	}
 }
 

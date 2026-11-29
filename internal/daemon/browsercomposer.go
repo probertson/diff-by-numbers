@@ -73,20 +73,31 @@ func WithDraftHold(hold time.Duration) Option {
 // window is one window open on a review: a page, or a TUI window that has
 // reported a draft. A TUI window's draft is what it reports; a page's is its
 // composer, and the page may instead be choosing an Agent Question to answer
-// or a resolution to re-raise. checking is the item of the Hand Off check a
-// page is on, while the check is open (browserhandoff.go). streams counts a
-// page's change streams open: a page reconnecting opens its next before dbn
-// sees the last one drop. reported is when a TUI window last reported its
-// draft open.
+// or a resolution to re-raise, and asking a y/n over either a choice or the
+// Comment List. checking is the item of the Hand Off check a page is on, while
+// the check is open (browserhandoff.go). streams counts a page's change
+// streams open: a page reconnecting opens its next before dbn sees the last
+// one drop. reported is when a TUI window last reported its draft open.
 type window struct {
-	page      bool
-	drafting  bool
-	reported  time.Time
-	composer  *composer
-	choosing  *questionChoice
-	reRaising *reRaiseChoice
-	checking  int
-	streams   int
+	page       bool
+	drafting   bool
+	reported   time.Time
+	composer   *composer
+	choosing   *questionChoice
+	reRaising  *reRaiseChoice
+	confirming *confirmation
+	checking   int
+	streams    int
+}
+
+// confirmation is the y/n a page asks before it withdraws what cannot be got
+// back, as the TUI asks it: the prompt, and the Comment or carried-over
+// question it would withdraw, by id, so the answer withdraws what was asked
+// about however the list has moved since.
+type confirmation struct {
+	prompt   string
+	comment  int
+	question int
 }
 
 // composer is what a page's composer is open for: a new Comment on an Anchor,
@@ -206,12 +217,13 @@ func (w *windows) closeStream(reviewID, id string) {
 }
 
 // leaveChoices closes every page's choice on a review, of a question to
-// answer or a resolution to re-raise, leaving any composer open.
+// answer or a resolution to re-raise, and any y/n asked over it or over the
+// Comment List, leaving any composer open.
 func (w *windows) leaveChoices(reviewID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, held := range w.of[reviewID] {
-		held.choosing, held.reRaising = nil, nil
+		held.choosing, held.reRaising, held.confirming = nil, nil, nil
 	}
 }
 
@@ -240,7 +252,7 @@ func (w *windows) newRound(reviewID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, held := range w.of[reviewID] {
-		held.composer, held.choosing, held.reRaising = nil, nil, nil
+		held.composer, held.choosing, held.reRaising, held.confirming = nil, nil, nil, nil
 	}
 }
 
@@ -591,8 +603,8 @@ func answerChosen(d *Daemon, session *review.Session, action ActionWire) (ActedW
 	return d.openComposer(session, action.Page, answering(here[at])), nil
 }
 
-// withdrawCarried withdraws the question chosen, which only a question
-// carried over from a replaced Round can be.
+// withdrawCarried asks whether to withdraw the question chosen, which only a
+// question carried over from a replaced Round can be, as the TUI asks.
 func withdrawCarried(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	here, at, ok := d.choice(session, action.Page)
 	if !ok {
@@ -601,12 +613,43 @@ func withdrawCarried(d *Daemon, session *review.Session, action ActionWire) (Act
 	if !here[at].CarriedOver {
 		return ActedWire{Status: "only a question carried over from a replaced Round can be withdrawn"}, nil
 	}
-	if err := d.locked(func() error { return session.WithdrawQuestion(here[at].ID) }); err != nil {
-		return ActedWire{}, err
-	}
-	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing = nil })
+	d.ask(session, action.Page, confirmation{prompt: present.WithdrawQuestionPrompt, question: here[at].ID})
+	return ActedWire{}, nil
+}
+
+// ask has a page ask a y/n over the screen it shows.
+func (d *Daemon) ask(session *review.Session, page string, asked confirmation) {
+	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.confirming = &asked })
 	d.changed(session.ReviewID())
-	return ActedWire{Status: "question withdrawn"}, nil
+}
+
+// confirm withdraws what the page's y/n asked about, answered y: the Comment
+// on the list, whose cursor moves up onto the one before it as the TUI's
+// does, or the carried-over question, leaving the choice of question.
+func confirm(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	held, _ := d.windows.page(session.ReviewID(), action.Page)
+	asked := held.confirming
+	if asked == nil {
+		return ActedWire{}, nil
+	}
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.confirming = nil })
+	if asked.question > 0 {
+		if err := d.locked(func() error { return session.WithdrawQuestion(asked.question) }); err != nil {
+			d.changed(session.ReviewID())
+			return ActedWire{}, err
+		}
+		d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.choosing = nil })
+		d.changed(session.ReviewID())
+		return ActedWire{Status: "question withdrawn"}, nil
+	}
+	return withdrawListed(d, session, asked.comment)
+}
+
+// decline leaves the page's y/n, answered n, withdrawing nothing.
+func decline(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.confirming = nil })
+	d.changed(session.ReviewID())
+	return ActedWire{}, nil
 }
 
 // closeChoice leaves the choice of a question to answer.
