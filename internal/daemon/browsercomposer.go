@@ -57,13 +57,15 @@ type windows struct {
 // window is one window open on a review: a page, or a TUI window that has
 // reported a draft. A TUI window's draft is what it reports; a page's is its
 // composer, and the page may instead be choosing an Agent Question to answer
-// or a resolution to re-raise.
+// or a resolution to re-raise. checking is the item of the Hand Off check a
+// page is on, while the check is open (browserhandoff.go).
 type window struct {
 	page      bool
 	drafting  bool
 	composer  *composer
 	choosing  *questionChoice
 	reRaising *reRaiseChoice
+	checking  int
 }
 
 // composer is what a page's composer is open for: a new Comment on an Anchor,

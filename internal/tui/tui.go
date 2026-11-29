@@ -1291,12 +1291,13 @@ func (m model) updateConclusion(key string) (tea.Model, tea.Cmd) {
 // the conclusion screen, the quit guard — comes through here, so what a Hand
 // Off does is decided once.
 //
-// With an Agent Question unanswered it lists them first and waits to be told
-// to go on. It is a check, not a gate: what #114 lost was a question nobody
-// noticed, and "not yet" or "your call" is an honest answer a gate would push
-// the Reviewer to dress up as a decision (ADR-0017).
+// With an Agent Question unanswered, or a draft open in another window, it
+// lists them first and waits to be told to go on. It is a check, not a gate:
+// what #114 lost was a question nobody noticed, and "not yet" or "your call"
+// is an honest answer a gate would push the Reviewer to dress up as a
+// decision (ADR-0017).
 func (m model) handOff() (tea.Model, tea.Cmd) {
-	if len(m.unansweredQuestions()) > 0 {
+	if m.outstandingCount() > 0 {
 		m.handOffReturn = m.mode
 		m.questionCursor = 0
 		m.status = ""

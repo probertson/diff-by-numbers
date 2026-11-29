@@ -109,14 +109,15 @@ main {
 }
 .hint button:hover { color: var(--accent); text-decoration: underline; }
 
-/* Whatever is open in the dock above the keybar (the composer, or the choice
-   of a question to answer) takes an orange divider, which sets it apart from
-   the page under it. */
+/* Whatever is open in the dock above the keybar (the composer, the choice of
+   a question to answer, or the Hand Off check) takes an orange divider, which
+   sets it apart from the page under it. */
 .dock.open {
   border-top: 3px solid var(--warn);
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18);
 }
-.composer, .choice {
+.check .composer-heading { color: var(--warn); }
+.composer, .choice, .check {
   max-width: 64rem;
   margin: 0 auto;
   padding: 0.5rem 0 0.25rem;
@@ -191,6 +192,8 @@ kbd {
 .notice { color: var(--dim); }
 .dim { color: var(--dim); }
 .warning { color: var(--warn); font-weight: 600; }
+/* What the conclusion screen says goes back to the agent at Hand Off. */
+.going { color: var(--accent); }
 
 .chapter, .step-number { margin: 0; color: var(--dim); font-size: 0.875rem; }
 

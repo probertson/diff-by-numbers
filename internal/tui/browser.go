@@ -74,11 +74,14 @@ func (m model) openPage() model {
 
 // screen is which of the screens the page tells apart this window shows for
 // the review it has open: the Comment List, which every window shows, with a
-// note being written from it; the conclusion screen, or anything else reached
-// from it, which dbn holds no stop for since it stays on the last Step; or any
-// other, which the page draws from where dbn holds the Reviewer.
+// note being written from it; the Hand Off check, which every window shows
+// too; the conclusion screen, or anything else reached from it, which dbn
+// holds no stop for since it stays on the last Step; or any other, which the
+// page draws from where dbn holds the Reviewer.
 func (m model) screen() daemon.ScreenWire {
 	switch {
+	case m.mode == modeUnanswered:
+		return daemon.ScreenWire{Screen: daemon.ScreenHandOffCheck}
 	case m.mode == modeList || (m.mode == modeNote && m.noteReturn == modeList):
 		list := daemon.ListWire{From: daemon.ScreenReview, At: m.commentCursor}
 		if m.listReturn == modeConclusion {
@@ -115,10 +118,11 @@ func sameScreen(a, b daemon.ScreenWire) bool {
 
 // reportScreenChange tells dbn what changed between the window as it was and
 // as it is: a review set aside for the Inbox, a review opened, a move to or
-// from the conclusion screen, or onto, through or off the Comment List. A
-// poll that put the window on the list or took it off, following another
-// window, says nothing, since dbn already holds what it followed. Nothing else
-// is reported, since the page follows every other move from dbn itself.
+// from the conclusion screen, onto, through or off the Comment List, or into
+// or out of the Hand Off check. A poll that put the window on a screen every
+// window shows or took it off one, following another window, says nothing,
+// since dbn already holds what it followed. Nothing else is reported, since
+// the page follows every other move from dbn itself.
 func (m model) reportScreenChange(was model, polled bool) model {
 	if m.screenReport == nil {
 		return m
@@ -128,7 +132,7 @@ func (m model) reportScreenChange(was model, polled bool) model {
 		if now == "" || sameScreen(was.screen(), m.screen()) {
 			return m
 		}
-		if polled && (was.screen().Screen == daemon.ScreenList || m.screen().Screen == daemon.ScreenList) {
+		if polled && (followedScreen(was.screen()) || followedScreen(m.screen())) {
 			return m
 		}
 		m.moves = max(m.moves, m.screenReport(now, m.screen()))
@@ -147,6 +151,12 @@ func (m model) reportScreenChange(was model, polled bool) model {
 // how many moves the review has had, as reportCursor does.
 func (c client) reportScreen(reviewID string, screen daemon.ScreenWire) int {
 	return c.on(reviewID).reportMove("/screen", screen)
+}
+
+// followedScreen reports whether a window follows another onto a screen: one
+// every window shows.
+func followedScreen(screen daemon.ScreenWire) bool {
+	return slices.Contains([]daemon.Screen{daemon.ScreenList, daemon.ScreenConclusion, daemon.ScreenHandOffCheck}, screen.Screen)
 }
 
 // reportCursor tells dbn where the cursor is on a review, for the review's page

@@ -12,7 +12,7 @@ import "slices"
 // view read before its own change reached dbn.
 
 // sharedScreens are the screens every window shows at once.
-var sharedScreens = []Screen{ScreenList}
+var sharedScreens = []Screen{ScreenList, ScreenConclusion, ScreenHandOffCheck}
 
 // shared reports whether every window shows the screen at once.
 func (s Screen) shared() bool { return slices.Contains(sharedScreens, s) }
@@ -20,11 +20,15 @@ func (s Screen) shared() bool { return slices.Contains(sharedScreens, s) }
 // showScreen puts the review on a screen, which every window shows where it
 // is one they share, redraws its pages, and answers how many moves the review
 // has had. A page choosing from its dock leaves the choice for a shared
-// screen opened elsewhere, which takes the whole page.
+// screen opened elsewhere, which takes the whole page. The Hand Off check
+// remembers the screen it was opened from.
 func (d *Daemon) showScreen(reviewID string, shown ScreenWire) int {
 	var was Screen
 	moves := d.places.move(reviewID, func(place *pagePlace) {
 		was = place.screen
+		if shown.Screen == ScreenHandOffCheck && was != ScreenHandOffCheck {
+			place.checkedFrom = was
+		}
 		place.screen, place.list = shown.Screen, nil
 		if shown.Screen.shared() {
 			place.list = shown.List

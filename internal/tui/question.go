@@ -331,6 +331,27 @@ func (m model) unansweredQuestions() []daemon.QuestionWire {
 	return out
 }
 
+// draftsElsewhere are the drafts open on the review in windows other than
+// this one, which a Hand Off would leave unsaved (#200).
+func (m model) draftsElsewhere() []daemon.DraftWire {
+	if m.view == nil {
+		return nil
+	}
+	var out []daemon.DraftWire
+	for _, draft := range m.view.Drafts {
+		if draft.Window != m.window {
+			out = append(out, draft)
+		}
+	}
+	return out
+}
+
+// outstandingCount is how many things the Hand Off check lists: the
+// unanswered questions, then the drafts open in other windows.
+func (m model) outstandingCount() int {
+	return len(m.unansweredQuestions()) + len(m.draftsElsewhere())
+}
+
 // updateHandOffCheck drives the list of unanswered questions shown before a
 // Hand Off: go to one, hand off anyway, or go back.
 func (m model) updateHandOffCheck(key string) (tea.Model, tea.Cmd) {
@@ -338,23 +359,48 @@ func (m model) updateHandOffCheck(key string) (tea.Model, tea.Cmd) {
 }
 
 // handOffCheckView lists the unanswered questions, each with where it was
-// asked, and says what handing off anyway means for them.
+// asked, and the drafts open in other windows, and says what handing off
+// anyway means for them.
 func (m model) handOffCheckView() string {
 	unanswered := m.unansweredQuestions()
-	items := make([][]string, 0, len(unanswered))
-	for i, question := range unanswered {
-		cursor := "  "
+	elsewhere := m.draftsElsewhere()
+	items := make([][]string, 0, len(unanswered)+len(elsewhere))
+	cursor := func(i int) string {
 		if i == m.questionCursor {
-			cursor = accentSt.Render("▸ ")
+			return accentSt.Render("▸ ")
 		}
-		rows := []string{cursor + dimSt.Render(present.AskedWhere(question.Step))}
+		return "  "
+	}
+	for i, question := range unanswered {
+		rows := []string{cursor(i) + dimSt.Render(present.AskedWhere(question.Step))}
 		for _, line := range strings.Split(wrapTo(question.Text, m.width-listItemIndent), "\n") {
 			rows = append(rows, strings.Repeat(" ", listItemIndent)+line)
 		}
 		items = append(items, append(rows, ""))
 	}
-	title := pluralize(len(unanswered), "Agent Question") + " unanswered"
-	lead := wrapTo("They go back to your agent marked unanswered, and it will go ahead on its own judgment or ask again. Answer them first, or hand off anyway.", m.width)
+	for i, draft := range elsewhere {
+		where := "a TUI window"
+		if draft.Page {
+			where = "a browser page"
+		}
+		items = append(items, []string{
+			cursor(len(unanswered)+i) + "A draft is open in another window",
+			strings.Repeat(" ", listItemIndent) + dimSt.Render(where), "",
+		})
+	}
+	var title, lead string
+	switch {
+	case len(elsewhere) == 0:
+		title = pluralize(len(unanswered), "Agent Question") + " unanswered"
+		lead = "They go back to your agent marked unanswered, and it will go ahead on its own judgment or ask again. Answer them first, or hand off anyway."
+	case len(unanswered) == 0:
+		title = pluralize(len(elsewhere), "draft") + " open in another window"
+		lead = "A draft not yet saved never reaches your agent. Save or cancel it first, or hand off anyway."
+	default:
+		title = pluralize(len(unanswered), "Agent Question") + " unanswered, and " + pluralize(len(elsewhere), "draft") + " open in another window"
+		lead = "Unanswered questions go back to your agent marked unanswered, and a draft not yet saved never reaches it. Deal with them first, or hand off anyway."
+	}
+	lead = wrapTo(lead, m.width)
 	const leadRows = 2
 	return labelSt.Render(title) + "\n\n" + dimSt.Render(lead) + "\n\n" +
 		windowItems(items, m.questionCursor, m.bodyHeight()-leadRows-lipgloss.Height(lead)-1, m.width, "this question continues")

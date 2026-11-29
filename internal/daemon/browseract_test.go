@@ -210,7 +210,7 @@ func TestThePagesKeybarOnAStepReadsAsTheTUIs(t *testing.T) {
 	if want := []string{"↑/↓ move", "<space>/v select", "y copy", "c comment", "w wrap all lines"}; !slices.Equal(own, want) {
 		t.Errorf("expected the Step's own hints %q, got %q", want, own)
 	}
-	if want := []string{"→ go to Step", "g Overview", "l list"}; !slices.Equal(persistent, want) {
+	if want := []string{"→ go to Step", "g Overview", "l list", "h hand off"}; !slices.Equal(persistent, want) {
 		t.Errorf("expected the persistent hints %q, got %q", want, persistent)
 	}
 }
@@ -239,7 +239,7 @@ func TestThePagesKeybarOnTheOverview(t *testing.T) {
 	if want := []string{"enter begin", "↑/↓ scroll"}; !slices.Equal(own, want) {
 		t.Errorf("expected the Overview's own hints %q, got %q", want, own)
 	}
-	if want := []string{"→ go to Step", "1 go to Chapter", "g Overview", "l list"}; !slices.Equal(persistent, want) {
+	if want := []string{"→ go to Step", "1 go to Chapter", "g Overview", "l list", "h hand off"}; !slices.Equal(persistent, want) {
 		t.Errorf("expected the persistent hints %q, got %q", want, persistent)
 	}
 }

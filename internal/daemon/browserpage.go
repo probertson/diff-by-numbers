@@ -59,12 +59,13 @@ type pageData struct {
 // names the stop, so the script can tell a move to another stop (scroll to the
 // top) from a redraw of the same one.
 type stopData struct {
-	Key      string
-	Notice   string
-	Step     *stepData
-	Intro    *introData
-	Overview *overviewData
-	List     *listData
+	Key        string
+	Notice     string
+	Step       *stepData
+	Intro      *introData
+	Overview   *overviewData
+	List       *listData
+	Conclusion *conclusionData
 	// Following is the TUI's cursor being on something this stop draws, which
 	// it brightens and dims the rest around (#187).
 	Following bool
@@ -76,17 +77,20 @@ type stopData struct {
 	// space-separated (commentPlaces).
 	CommentPlaces string
 	// Composer is what the page's composer is open for, Choice the questions
-	// it is choosing among and ReRaise the resolutions it is choosing one to
-	// re-raise from, which the dock holds above the keybar; each is nil when
-	// the dock holds none of it.
+	// it is choosing among, ReRaise the resolutions it is choosing one to
+	// re-raise from, and Check the Hand Off check, which the dock holds above
+	// the keybar; each is nil when the dock holds none of it.
 	Composer *composerData
 	Choice   *choiceData
 	ReRaise  *reRaiseData
+	Check    *checkData
 }
 
 // Open reports whether anything is open in the dock above the keybar, which
 // sets the dock apart from the page (#205).
-func (s stopData) Open() bool { return s.Composer != nil || s.Choice != nil || s.ReRaise != nil }
+func (s stopData) Open() bool {
+	return s.Composer != nil || s.Choice != nil || s.ReRaise != nil || s.Check != nil
+}
 
 // pageContext is what a page is drawn with beside the view: where its
 // Documents' images are found, the screen the TUI last reported showing, the
@@ -110,6 +114,7 @@ type pageContext struct {
 	composer      *composerData
 	choice        *choiceData
 	reRaise       *reRaiseData
+	check         *checkData
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
@@ -283,7 +288,7 @@ func newPageData(label, page string, view ViewWire, ctx pageContext) pageData {
 	}
 	stop := newStopData(label, view, ctx)
 	stop.Keybar, stop.Keys, stop.CommentPlaces = ctx.keybar, ctx.keys, ctx.commentPlaces
-	stop.Composer, stop.Choice, stop.ReRaise = ctx.composer, ctx.choice, ctx.reRaise
+	stop.Composer, stop.Choice, stop.ReRaise, stop.Check = ctx.composer, ctx.choice, ctx.reRaise, ctx.check
 	return pageData{
 		Title:       title,
 		Page:        page,
@@ -309,9 +314,9 @@ func newStopData(label string, view ViewWire, ctx pageContext) stopData {
 	case view.Concluded:
 		return stopData{Key: "handed-off", Notice: "Handed off. The review is complete."}
 	case view.Finished:
-		return stopData{Key: "handed-off", Notice: "Handed off to your agent. This page follows its Revision Round when it arrives."}
+		return stopData{Key: "handed-off", Notice: "Handed off to your agent. This page follows its Revision Round when it arrives, or press r to resume your review."}
 	case ctx.screen == ScreenConclusion:
-		return stopData{Key: "conclusion", Notice: "At the end of the review. This page shows each Step as you reach it."}
+		return stopData{Key: "conclusion", Conclusion: newConclusionData(view)}
 	case ctx.list != nil:
 		return stopData{Key: "list", List: ctx.list}
 	}

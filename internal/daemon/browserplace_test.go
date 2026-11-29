@@ -119,9 +119,9 @@ func TestOnTheConclusionScreenThePageSaysSoUntilTheReviewerGoesBack(t *testing.T
 	if got := nextEvent(events); got != "redraw" {
 		t.Fatalf("expected a redraw event after the report, got %q", got)
 	}
-	if out := stop(t, server.URL, posted.ReviewID); !strings.Contains(out, "At the end of the review") ||
+	if out := stop(t, server.URL, posted.ReviewID); !strings.Contains(out, "End of review") ||
 		strings.Contains(out, "NAME-the-change") {
-		t.Errorf("expected only a notice that the Reviewer is at the end of the review, got:\n%s", out)
+		t.Errorf("expected only the conclusion screen, got:\n%s", out)
 	}
 
 	reportScreen(t, server.URL, posted.ReviewID, "review")

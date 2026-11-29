@@ -121,7 +121,7 @@ func (m *model) follow() {
 		return
 	}
 	m.moves = view.Moves
-	m.followScreen(view.Screen)
+	m.followScreen(*view)
 	if !m.inStep() {
 		return
 	}
@@ -135,12 +135,20 @@ func (m *model) follow() {
 
 // followScreen shows the screen every window shows, as another window left
 // it: the Comment List, narrowed and with its cursor where that window left
-// them, or, once it is left, the screen it was opened from. An armed y/n
-// was asked of a list that has changed under it, so it is let go.
-func (m *model) followScreen(shown *daemon.ScreenWire) {
+// them, or, once it is left, the screen it was opened from; the Hand Off check
+// and, once it is left, where it was opened from; the conclusion screen and
+// back; and the review again once it is resumed. An armed y/n was asked of a
+// list that has changed under it, so it is let go. A window on a screen of
+// its own (a choice of question) stays there, as one writing a note holds
+// still.
+func (m *model) followScreen(view daemon.ViewWire) {
+	shown := daemon.ScreenReview
+	if view.Screen != nil {
+		shown = view.Screen.Screen
+	}
 	switch {
-	case shown != nil && shown.Screen == daemon.ScreenList && shown.List != nil:
-		list := *shown.List
+	case shown == daemon.ScreenList && view.Screen.List != nil:
+		list := *view.Screen.List
 		if m.mode != modeList {
 			m.status = "" // the list has no status row, as openList says
 			m.mode = modeList
@@ -163,6 +171,27 @@ func (m *model) followScreen(shown *daemon.ScreenWire) {
 		m.commentFilter = commentFilter{}
 		m.confirmingDelete = false
 		m.mode = m.listReturn
+	case m.mode == modeDone:
+		if !view.Finished && !view.Concluded {
+			m.mode = modeReview
+		}
+	case shown == daemon.ScreenHandOffCheck:
+		if m.mode == modeReview || m.mode == modeConclusion {
+			m.handOffReturn = m.mode
+			m.questionCursor = 0
+			m.mode = modeUnanswered
+		}
+	case m.mode == modeUnanswered:
+		m.mode = modeReview
+		if shown == daemon.ScreenConclusion {
+			m.mode = modeConclusion
+		}
+	case shown == daemon.ScreenConclusion:
+		if m.mode == modeReview && m.inStep() && view.Position == view.StepCount {
+			m.mode = modeConclusion
+		}
+	case m.mode == modeConclusion:
+		m.mode = modeReview
 	}
 }
 

@@ -146,6 +146,8 @@ const (
 	ScreenInbox      Screen = "inbox"
 	// ScreenList is the Comment List.
 	ScreenList Screen = "list"
+	// ScreenHandOffCheck lists what is outstanding before a Hand Off.
+	ScreenHandOffCheck Screen = "hand-off-check"
 )
 
 // ScreenWire is which screen a window shows for a review, as a TUI reports
@@ -159,7 +161,7 @@ type ScreenWire struct {
 
 func (s *ScreenWire) check() error {
 	switch s.Screen {
-	case ScreenReview, ScreenConclusion, ScreenInbox:
+	case ScreenReview, ScreenConclusion, ScreenHandOffCheck, ScreenInbox:
 		return nil
 	case ScreenList:
 		if s.List == nil {
@@ -255,10 +257,14 @@ type pagePlaces struct {
 type pagePlace struct {
 	screen Screen
 	// list is what the Comment List shows, while every window shows it.
-	list    *ListWire
-	cursor  *ReviewCursorWire
-	reading *ReadingWire
-	// moves counts the changes to the cursor and the reading aids.
+	list *ListWire
+	// checkedFrom is the screen the Hand Off check was opened from, which
+	// leaving it goes back to.
+	checkedFrom Screen
+	cursor      *ReviewCursorWire
+	reading     *ReadingWire
+	// moves counts the changes to the screen, the cursor and the reading
+	// aids.
 	moves int
 }
 
@@ -286,8 +292,8 @@ func (p *pagePlaces) update(reviewID string, change func(*pagePlace)) {
 	p.of[reviewID] = place
 }
 
-// move changes the review's cursor or reading aids, and answers how many such
-// changes it has had.
+// move changes the review's screen, cursor or reading aids, and answers how
+// many such changes it has had.
 func (p *pagePlaces) move(reviewID string, change func(*pagePlace)) int {
 	moves := 0
 	p.update(reviewID, func(place *pagePlace) {
@@ -378,6 +384,11 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 	})
 	place := d.places.get(session.ReviewID())
 	ctx := pageContext{images: images, screen: place.screen, expanded: aids.expanded, source: aids.Source}
+	// The Hand Off check takes over the dock, over the screen it was opened
+	// from.
+	if place.screen == ScreenHandOffCheck {
+		ctx.screen = place.checkedFrom
+	}
 	if place.cursor != nil {
 		ctx.lit = []string{place.cursor.place()}
 	}
@@ -417,6 +428,11 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 		actions := actionContext(view, present.ScreenReRaise, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 		ctx.reRaise = newReRaiseData(offered, reRaiseAt)
+	case screen == present.ScreenHandOffCheck:
+		actions := actionContext(view, screen, held, onStep, commentHere)
+		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		items, at, _ := d.checked(session, page)
+		ctx.check = newCheckData(items, at)
 	default:
 		actions := actionContext(view, screen, held, onStep, commentHere)
 		actions.WrapAll = wrapped
