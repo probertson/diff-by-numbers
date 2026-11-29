@@ -105,6 +105,20 @@ func TestANoteHeldStillIsRaisedOnTheStepItBeganOn(t *testing.T) {
 	}
 }
 
+// dbn lets go of a draft no longer reported, as a window killed with a note
+// open leaves it, so the window reports it again with each poll.
+func TestAWindowReportsItsOpenDraftAgainWithEachPoll(t *testing.T) {
+	m, _, reports := draftingModel(t)
+	m = press(m, "c")
+
+	m.Update(tickMsg{})
+
+	want := daemon.DraftReportWire{Window: "WINDOW-this", Open: true}
+	if len(*reports) != 2 || (*reports)[0] != want || (*reports)[1] != want {
+		t.Errorf("expected the open draft reported again on the poll, got %+v", *reports)
+	}
+}
+
 func TestAWindowReportsTheDraftItOpensAndCloses(t *testing.T) {
 	m, _, reports := draftingModel(t)
 

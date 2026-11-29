@@ -210,6 +210,15 @@ func (m model) reportDraftChange(was model) {
 	}
 }
 
+// reportDraftStillOpen tells dbn again of the note the window has open, with
+// each poll: dbn lets go of a draft no longer reported, since a window killed
+// with a note open never says it closed.
+func (m model) reportDraftStillOpen() {
+	if review, drafting := m.drafting(); drafting && m.draftReport != nil {
+		m.draftReport(review, daemon.DraftReportWire{Window: m.window, Open: true})
+	}
+}
+
 // reportDraftClosed tells dbn the window's note is gone, as the window
 // closes.
 func (m model) reportDraftClosed() {

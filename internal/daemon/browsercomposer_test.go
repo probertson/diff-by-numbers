@@ -255,6 +255,21 @@ func TestATUIWindowsDraftIsListed(t *testing.T) {
 	}
 }
 
+// A TUI window reports its draft again with each poll, so one that stops,
+// killed with a note open, is not listed for ever.
+func TestATUIWindowsDraftGoesOnceItStopsBeingReported(t *testing.T) {
+	server := httptest.NewServer(daemon.New(daemon.WithDraftHold(100 * time.Millisecond)).Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+
+	httpPostJSON(t, reviewURL(server.URL, reviewID)+"/draft", daemon.DraftReportWire{Window: "WINDOW-tui", Open: true})
+
+	if drafts := polledView(t, server.URL, reviewID).Drafts; len(drafts) != 1 {
+		t.Fatalf("expected the TUI window listed with a draft open, got %+v", drafts)
+	}
+	draftsGone(t, server.URL, reviewID)
+}
+
 // followAs opens a page's change stream, as the page does once it loads, and
 // answers the function that closes it.
 func followAs(t *testing.T, baseURL, reviewID, page string) func() {

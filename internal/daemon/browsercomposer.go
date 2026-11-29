@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/probertson/diff-by-numbers/internal/cursor"
 	"github.com/probertson/diff-by-numbers/internal/present"
@@ -34,7 +35,8 @@ type DraftWire struct {
 }
 
 // DraftReportWire is a TUI window's report that it has opened a text box on a
-// review, or closed it: the window's own id, and whether one is open now.
+// review, or closed it: the window's own id, and whether one is open now. A
+// window repeats its report of one open with each poll (windows.draftHold).
 type DraftReportWire struct {
 	Window string `json:"window"`
 	Open   bool   `json:"open,omitempty"`
@@ -52,6 +54,20 @@ func (r *DraftReportWire) check() error {
 type windows struct {
 	mu sync.Mutex
 	of map[string]map[string]*window
+	// draftHold is how long a TUI window's draft is listed after its last
+	// report of it, which it sends again with each poll: a window killed
+	// with a note open never says it closed.
+	draftHold time.Duration
+}
+
+// defaultDraftHold is how long a TUI window's draft outlives its last report:
+// a few of its once-a-second polls.
+const defaultDraftHold = 5 * time.Second
+
+// WithDraftHold changes how long a TUI window's draft outlives its last
+// report, so a test can watch it lapse.
+func WithDraftHold(hold time.Duration) Option {
+	return func(d *Daemon) { d.windows.draftHold = hold }
 }
 
 // window is one window open on a review: a page, or a TUI window that has
@@ -60,10 +76,12 @@ type windows struct {
 // or a resolution to re-raise. checking is the item of the Hand Off check a
 // page is on, while the check is open (browserhandoff.go). streams counts a
 // page's change streams open: a page reconnecting opens its next before dbn
-// sees the last one drop.
+// sees the last one drop. reported is when a TUI window last reported its
+// draft open.
 type window struct {
 	page      bool
 	drafting  bool
+	reported  time.Time
 	composer  *composer
 	choosing  *questionChoice
 	reRaising *reRaiseChoice
@@ -151,7 +169,7 @@ func (w *windows) reportDraft(reviewID string, report DraftReportWire) {
 		delete(windows, report.Window)
 		return
 	}
-	windows[report.Window] = &window{drafting: true}
+	windows[report.Window] = &window{drafting: true, reported: time.Now()}
 }
 
 // openStream counts a change stream a page opened, which knows the page again
@@ -203,6 +221,11 @@ func (w *windows) drafts(reviewID string) []DraftWire {
 	defer w.mu.Unlock()
 	var drafts []DraftWire
 	for id, held := range w.of[reviewID] {
+		// A TUI window that has stopped reporting its draft has gone.
+		if held.drafting && time.Since(held.reported) > w.draftHold {
+			delete(w.of[reviewID], id)
+			continue
+		}
 		if held.drafting || held.composer != nil {
 			drafts = append(drafts, DraftWire{Window: id, Page: held.page})
 		}

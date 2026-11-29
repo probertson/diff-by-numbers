@@ -979,6 +979,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
+		m.reportDraftStillOpen()
 		return m, tea.Batch(m.poll(), tick())
 
 	case statusMsg:

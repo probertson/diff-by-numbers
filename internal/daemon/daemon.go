@@ -107,6 +107,7 @@ func New(opts ...Option) *Daemon {
 		waitHold:    defaultWaitHold,
 		waiterGrace: defaultWaiterGrace,
 	}
+	d.windows.draftHold = defaultDraftHold
 	d.touch()
 	for _, opt := range opts {
 		opt(d)
