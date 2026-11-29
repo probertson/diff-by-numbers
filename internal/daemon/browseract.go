@@ -42,6 +42,9 @@ type ActedWire struct {
 	Status string `json:"status,omitempty"`
 	Copy   string `json:"copy,omitempty"`
 	Draft  bool   `json:"draft,omitempty"`
+	// Wrap is the page to switch whether its code lines wrap. Wrap is each
+	// window's own (#204), so dbn holds nothing of it and only says so.
+	Wrap bool `json:"wrap,omitempty"`
 }
 
 // errNotHere is an action the page cannot take where the Reviewer is.
@@ -93,13 +96,17 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	present.AnswerChosen:    onPage(answerChosen),
 	present.WithdrawCarried: onPage(withdrawCarried),
 	present.CloseQuestions:  onPage(closeChoice),
+
+	present.Expand:  expandHere,
+	present.Source:  switchSource,
+	present.Compare: switchComparison,
+	present.Wrap:    wrapLines,
 }
 
 // pageLater are actions the page does not offer yet, which it leaves to the
 // TUI until it takes them: each comes off as the page learns to (#214–#218).
 var pageLater = map[present.ActionID]bool{
-	present.Expand:  true,
-	present.ReRaise: true, present.Wrap: true, present.Source: true, present.Compare: true,
+	present.ReRaise:    true,
 	present.EditListed: true, present.WithdrawListed: true, present.CloseList: true,
 	present.ReRaiseChosen: true, present.CloseReRaise: true,
 	present.GoToQuestion: true, present.HandOffAnyway: true, present.CloseCheck: true,
@@ -350,22 +357,7 @@ func (d *Daemon) heldCursor(session *review.Session, view ViewWire) (cursor.Curs
 		return cursor.Cursor{}, false
 	}
 	place := d.places.get(session.ReviewID())
-	expanded := map[int][]cursor.Excerpt{}
-	source := false
-	if reading := place.reading; reading != nil && reading.Step == view.Position {
-		source = reading.Source
-		for _, k := range reading.Expanded {
-			views, err := session.ExpandAcknowledgement(view.Position, k)
-			if err != nil {
-				continue
-			}
-			expanded[k] = []cursor.Excerpt{}
-			for _, excerpt := range toExcerptWires(views) {
-				expanded[k] = append(expanded[k], excerpt.CursorExcerpt())
-			}
-		}
-	}
-	c := cursor.New(view.Step.CursorStep(), expanded, source)
+	c := layOut(view, d.heldReading(session, view))
 	if len(c.Rows()) == 0 {
 		return c, false
 	}
@@ -411,6 +403,7 @@ func actionContext(view ViewWire, screen present.Screen, held cursor.Cursor, onS
 		c.OnAcknowledgement = row.Ack >= 0
 		c.Expanded = row.Ack >= 0 && held.IsExpanded(row.Ack)
 		c.ShowSource = held.Source()
+		c.Document = showsDocument(held)
 	}
 	return c
 }

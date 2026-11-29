@@ -2301,17 +2301,14 @@ func (m model) coverageSuffix() string {
 	return fmt.Sprintf("  ·  %d/%d changed lines seen", c.Seen, c.Total) + m.comparisonSuffix()
 }
 
-// comparisonSuffix names what a Revision Round's code is shaded against (#44).
-// It never names the ref: that can be long, a SHA, or differ per repository, and
-// the Overview's "Under review" already gives it.
+// comparisonSuffix names what a Revision Round's code is shaded against
+// (present.Comparison).
 func (m model) comparisonSuffix() string {
-	switch {
-	case m.view.PreviousRound == 0:
+	comparison := present.Comparison(m.view.PreviousRound, m.view.SincePreviousRound)
+	if comparison == "" {
 		return ""
-	case m.view.SincePreviousRound:
-		return fmt.Sprintf("  ·  changes since round %d", m.view.PreviousRound)
 	}
-	return "  ·  all changes under review"
+	return "  ·  " + comparison
 }
 
 const nbsp = "\u00a0"

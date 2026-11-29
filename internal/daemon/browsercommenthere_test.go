@@ -238,3 +238,25 @@ func TestADragAcrossABlockNeverPicksUpTheCommentButton(t *testing.T) {
 		t.Errorf("expected no \"+\" in the dragged text, got %q", text)
 	}
 }
+
+func TestTheHoverButtonCommentsOnALineOfAnExpandedAcknowledgement(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onAnAcknowledgedRewrite(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageActs(t, server.URL, reviewID, present.Expand)
+
+	if _, status := commentsHere(t, server.URL, reviewID, page, "1.a1.0.new2"); status != http.StatusOK {
+		t.Fatalf("expected the hover button's Comment taken, got %d", status)
+	}
+
+	if at, anchor := heldAt(t, server.URL, reviewID); at == nil || *at != ackCodeAt("new", 2) || anchor != nil {
+		t.Errorf("expected the cursor on the expanded code's new line 2 with nothing else selected, got %+v and %+v", at, anchor)
+	}
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-here")
+	comments := polledView(t, server.URL, reviewID).Comments
+	if len(comments) != 1 || len(comments[0].Segments) != 1 ||
+		comments[0].Segments[0] != (daemon.SegmentWire{Side: "new", FirstLine: 2, LastLine: 2}) {
+		t.Errorf("expected one Comment on new line 2 alone, got %+v", comments)
+	}
+}

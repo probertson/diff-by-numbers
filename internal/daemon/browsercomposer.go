@@ -268,7 +268,7 @@ func commentAt(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 	err := d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
 		position := toViewWire(session.View()).Position
 		for _, row := range c.Rows() {
-			if row.Kind == cursor.Code && pagedAt(position, row, c.Source()).place() == action.Place {
+			if row.Kind == cursor.Code && pagedAt(position, row).place() == action.Place {
 				c.Restore(row)
 				c.ClearSelection()
 				found = true
@@ -291,7 +291,7 @@ func commentAt(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 func commentPlaces(position int, c cursor.Cursor) string {
 	var places []string
 	for _, row := range c.Rows() {
-		if place := pagedAt(position, row, c.Source()).place(); row.Kind == cursor.Code && place != "" {
+		if place := pagedAt(position, row).place(); row.Kind == cursor.Code && place != "" {
 			places = append(places, place)
 		}
 	}
@@ -405,7 +405,7 @@ func litPlaces(position int, c cursor.Cursor) []string {
 		if !c.InSelection(i) && (c.Selecting() || i != c.At()) {
 			continue
 		}
-		if place := pagedAt(position, row, c.Source()).place(); place != "" && !slices.Contains(places, place) {
+		if place := pagedAt(position, row).place(); place != "" && !slices.Contains(places, place) {
 			places = append(places, place)
 		}
 	}
