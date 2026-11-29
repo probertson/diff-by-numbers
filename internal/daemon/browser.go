@@ -334,6 +334,8 @@ func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r 
 	if !readReport(w, r, "screen", &report) {
 		return
 	}
+	d.acting.Lock()
+	defer d.acting.Unlock()
 	answerMoves(w, d.showScreen(session.ReviewID(), report))
 }
 

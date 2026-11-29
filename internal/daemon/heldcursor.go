@@ -134,6 +134,8 @@ func (d *Daemon) reportCursor(session *review.Session, w http.ResponseWriter, r 
 	if !readReport(w, r, "cursor", &report) {
 		return
 	}
+	d.acting.Lock()
+	defer d.acting.Unlock()
 	moves := d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = &report })
 	d.pages.publish(session.ReviewID(), cursorEvent(report.CursorWire))
 	answerMoves(w, moves)
@@ -146,6 +148,8 @@ func (d *Daemon) reportReading(session *review.Session, w http.ResponseWriter, r
 	if !readReport(w, r, "reading", &report) {
 		return
 	}
+	d.acting.Lock()
+	defer d.acting.Unlock()
 	moves := d.places.move(session.ReviewID(), func(place *pagePlace) { place.reading = &report })
 	answerMoves(w, moves)
 }

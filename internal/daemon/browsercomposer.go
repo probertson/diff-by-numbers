@@ -202,6 +202,8 @@ func (d *Daemon) reportDraft(session *review.Session, w http.ResponseWriter, r *
 	if !readReport(w, r, "draft", &report) {
 		return
 	}
+	d.acting.Lock()
+	defer d.acting.Unlock()
 	d.windows.reportDraft(session.ReviewID(), report)
 	d.changed(session.ReviewID())
 	fmt.Fprintln(w, "ok")
@@ -236,70 +238,83 @@ func onPage(take pageHandler) pageHandler {
 // or on the cursor's row with nothing selected: the Anchor is dbn's, never
 // text dragged on the page (#201). It is anchored to the Step it began on.
 func openComment(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
-	var acted ActedWire
 	var opened *composer
+	status := ""
 	err := d.locked(func() error {
 		view := toViewWire(session.View())
-		if view.Finished {
-			acted.Status = "review is handed off — press r to resume before commenting"
-			return nil
-		}
 		c, ok := d.heldCursor(session, view)
-		if !ok || !c.OnCode() {
-			acted.Status = noCodeStatus(c)
-			return nil
-		}
-		run, ok := c.Selection()
-		if !ok {
-			acted.Status = present.OneExcerpt
-			return nil
-		}
-		request := anchorOf(run)
-		request.Step = view.Position
-		anchor, err := session.Anchor(request.target())
-		if err != nil {
-			return err
-		}
-		opened = &composer{
-			request: request, heading: "New Comment · " + anchor.Location(),
-			quote: quoteOf(anchor.Lines), places: litPlaces(view.Position, c),
-		}
-		return nil
+		var err error
+		opened, status, err = commentOn(session, view, c, ok)
+		return err
 	})
 	if err != nil || opened == nil {
-		return acted, err
+		return ActedWire{Status: status}, err
 	}
 	return d.openComposer(session, action.Page, opened), nil
+}
+
+// commentOn is the composer open on a new Comment on a cursor's selection,
+// or on its row with nothing selected, or what to tell the Reviewer instead.
+// onStep is whether the cursor is over the Step in view, which has somewhere
+// for it to stop. It is called under the lock.
+func commentOn(session *review.Session, view ViewWire, c cursor.Cursor, onStep bool) (*composer, string, error) {
+	if view.Finished {
+		return nil, "review is handed off — press r to resume before commenting", nil
+	}
+	if !onStep || !c.OnCode() {
+		return nil, noCodeStatus(c), nil
+	}
+	run, ok := c.Selection()
+	if !ok {
+		return nil, present.OneExcerpt, nil
+	}
+	request := anchorOf(run)
+	request.Step = view.Position
+	anchor, err := session.Anchor(request.target())
+	if err != nil {
+		return nil, "", err
+	}
+	return &composer{
+		request: request, heading: "New Comment · " + anchor.Location(),
+		quote: quoteOf(anchor.Lines), places: litPlaces(view.Position, c),
+	}, "", nil
 }
 
 // commentAt opens the composer on a new Comment as openComment does, or, from
 // the hover button, on the one block or line at the place it names (#201):
 // the review's cursor moves there, and any selection is ended, so the Comment
-// is on that alone. A place not on the Step in view is refused.
+// is on that alone, on the row the move found. A place not on the Step in
+// view is refused.
 func commentAt(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	if action.Place == "" {
 		return openComment(d, session, action)
 	}
 	found := false
+	var opened *composer
+	status := ""
 	err := d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
-		position := toViewWire(session.View()).Position
+		view := toViewWire(session.View())
 		for _, row := range c.Rows() {
-			if row.Kind == cursor.Code && pagedAt(position, row).place() == action.Place {
+			if row.Kind == cursor.Code && pagedAt(view.Position, row).place() == action.Place {
 				c.Restore(row)
 				c.ClearSelection()
 				found = true
-				return nil
+				var err error
+				opened, status, err = commentOn(session, view, *c, true)
+				return err
 			}
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		return ActedWire{}, err
-	}
-	if !found {
+	case !found:
 		return ActedWire{}, fmt.Errorf("%w: no block or line at %q on this Step", errNotHere, action.Place)
+	case opened == nil:
+		return ActedWire{Status: status}, nil
 	}
-	return openComment(d, session, action)
+	return d.openComposer(session, action.Page, opened), nil
 }
 
 // commentPlaces are the places on a Step's page of the rows a Comment can be
@@ -566,16 +581,32 @@ func orChoice(by int, move pageHandler) pageHandler {
 	}
 }
 
+// errNoComposer is an action of the page's composer once dbn has closed it,
+// as a new Round or the page's change stream dropping does.
+var errNoComposer = fmt.Errorf("%w: this draft was closed", errNotHere)
+
+// composerOf is what a page's composer is open for, or errNoComposer where it
+// is closed.
+func (d *Daemon) composerOf(session *review.Session, page string) (*composer, error) {
+	held, ok := d.windows.page(session.ReviewID(), page)
+	if !ok || held.composer == nil {
+		return nil, errNoComposer
+	}
+	return held.composer, nil
+}
+
 // saveDraft saves what the page's composer holds, the text the page sends with
 // the action, and closes it. An empty Comment or edit sends nothing, as in the
 // TUI: Cancel is how one is abandoned, and Delete Comment how one is deleted.
 // A composer that could not save stays open, with what was typed.
 func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
-	held, _ := d.windows.page(session.ReviewID(), action.Page)
-	open := held.composer
+	open, err := d.composerOf(session, action.Page)
+	if err != nil {
+		return ActedWire{}, err
+	}
 	var acted ActedWire
 	raised := false
-	err := d.locked(func() error {
+	err = d.locked(func() error {
 		cleared := strings.TrimSpace(action.Text) == ""
 		switch {
 		case open.question != nil:
@@ -634,11 +665,14 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 // deleteDraft withdraws the Comment the page's composer is editing, and closes
 // it.
 func deleteDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
-	held, _ := d.windows.page(session.ReviewID(), action.Page)
-	if held.composer.comment == 0 {
+	open, err := d.composerOf(session, action.Page)
+	if err != nil {
+		return ActedWire{}, err
+	}
+	if open.comment == 0 {
 		return ActedWire{Draft: true, Status: "a new Comment has nothing to delete"}, nil
 	}
-	if err := d.locked(func() error { return session.WithdrawComment(held.composer.comment) }); err != nil {
+	if err := d.locked(func() error { return session.WithdrawComment(open.comment) }); err != nil {
 		return ActedWire{Draft: true}, err
 	}
 	d.closeComposer(session, action.Page)
@@ -647,6 +681,9 @@ func deleteDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 
 // cancelDraft closes the page's composer, saving nothing.
 func cancelDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
+	if _, err := d.composerOf(session, action.Page); err != nil {
+		return ActedWire{}, err
+	}
 	d.closeComposer(session, action.Page)
 	return ActedWire{}, nil
 }

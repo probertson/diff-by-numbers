@@ -74,11 +74,9 @@ func showsDocument(c cursor.Cursor) bool {
 // handed the aids to change and the cursor as it is, and answers where the
 // cursor lands once they have changed or, with nothing changed, what to tell
 // the Reviewer instead. dbn holds the aids and the cursor for every window to
-// follow, and redraws the review's pages.
+// follow, read and held under the one lock, and redraws the review's pages.
 func (d *Daemon) changeReading(session *review.Session, change func(aids *readingAids, c cursor.Cursor) (land func(*cursor.Cursor), status string)) (ActedWire, error) {
 	var acted ActedWire
-	var reading ReadingWire
-	var now *ReviewCursorWire
 	changed := false
 	_ = d.locked(func() error {
 		view := toViewWire(session.View())
@@ -110,16 +108,18 @@ func (d *Daemon) changeReading(session *review.Session, change func(aids *readin
 		}
 		next := layOut(view, aids)
 		land(&next)
+		var now *ReviewCursorWire
 		if held, ok := HeldCursorOf(view.Position, next); ok {
 			now = &held
 		}
-		reading, changed = aids.ReadingWire, true
+		reading := aids.ReadingWire
+		d.places.move(session.ReviewID(), func(place *pagePlace) { place.reading, place.cursor = &reading, now })
+		changed = true
 		return nil
 	})
 	if !changed {
 		return acted, nil
 	}
-	d.places.move(session.ReviewID(), func(place *pagePlace) { place.reading, place.cursor = &reading, now })
 	d.changed(session.ReviewID())
 	return acted, nil
 }
@@ -170,8 +170,7 @@ func switchSource(d *Daemon, session *review.Session, _ ActionWire) (ActedWire, 
 // out again over them, on the same row where it is still there. A first
 // round has nothing to compare with, so nothing happens.
 func switchComparison(d *Daemon, session *review.Session, _ ActionWire) (ActedWire, error) {
-	var now *ReviewCursorWire
-	switched, moved := false, false
+	switched := false
 	err := d.locked(func() error {
 		view := toViewWire(session.View())
 		if view.PreviousRound == 0 {
@@ -188,17 +187,15 @@ func switchComparison(d *Daemon, session *review.Session, _ ActionWire) (ActedWi
 		view = toViewWire(session.View())
 		next := layOut(view, d.heldReading(session, view))
 		next.Restore(c.Current())
+		var now *ReviewCursorWire
 		if held, ok := HeldCursorOf(view.Position, next); ok {
 			now = &held
 		}
-		moved = true
+		d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = now })
 		return nil
 	})
 	if err != nil || !switched {
 		return ActedWire{}, err
-	}
-	if moved {
-		d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = now })
 	}
 	d.changed(session.ReviewID())
 	return ActedWire{}, nil

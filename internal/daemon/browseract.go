@@ -145,8 +145,11 @@ func actionByID(id present.ActionID) (present.Action, bool) {
 }
 
 // act takes an action for the page on a review: one the page offers, on the
-// screen the Reviewer is on.
+// screen the Reviewer is on, which no other action or report changes until it
+// is taken.
 func (d *Daemon) act(session *review.Session, action ActionWire) (ActedWire, error) {
+	d.acting.Lock()
+	defer d.acting.Unlock()
 	listed, ok := actionByID(action.Action)
 	if !ok || !pageOffers(action.Action) {
 		return ActedWire{}, fmt.Errorf("%w: the page takes no action %q", errNotHere, action.Action)
@@ -322,7 +325,9 @@ func noCodeStatus(c cursor.Cursor) string {
 
 // moveCursor moves the review's cursor over the Step in view and, when it has
 // moved, holds it there for every window to follow and tells the review's
-// pages where it went. A Step with nowhere to stop has nothing to move.
+// pages where it went. It reads the cursor and holds where it went under the
+// one lock, so no other change to it comes between. A Step with nowhere to
+// stop has nothing to move.
 func (d *Daemon) moveCursor(session *review.Session, move func(c *cursor.Cursor, session *review.Session) error) error {
 	var was, now ReviewCursorWire
 	var moved bool
@@ -338,12 +343,14 @@ func (d *Daemon) moveCursor(session *review.Session, move func(c *cursor.Cursor,
 		}
 		now, _ = HeldCursorOf(view.Position, c)
 		moved = !sameCursor(was, now)
+		if moved {
+			d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = &now })
+		}
 		return nil
 	})
 	if err != nil || !moved {
 		return err
 	}
-	d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = &now })
 	d.pages.publish(session.ReviewID(), cursorEvent(now.CursorWire))
 	return nil
 }

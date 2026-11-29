@@ -80,6 +80,13 @@ type Daemon struct {
 	// the Reviewer is: which have a draft open, and what each page's dock
 	// holds (browsercomposer.go).
 	windows windows
+	// acting is held across each change to where the Reviewer is, from what
+	// it reads to what it writes: a page's action, from the check that it is
+	// taken on the screen shown to the handler's last write, and a window's
+	// report of its cursor, reading aids, screen or draft, so neither lands
+	// between the other's read and write. It is taken before mu, never under
+	// it.
+	acting sync.Mutex
 }
 
 // Option configures a Daemon at construction.
