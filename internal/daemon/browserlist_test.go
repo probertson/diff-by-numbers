@@ -187,3 +187,23 @@ func TestEditingWhereSeveralCommentsAreListsThem(t *testing.T) {
 		t.Errorf("expected a Comment on another line left out, got:\n%s", out)
 	}
 }
+
+// A window follows the shared screen only from a view counting a move it has
+// not heard of, so a new Round leaving the list counts as one.
+func TestARevisionRoundLeavesTheCommentListAsAMove(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	root := featureRepo(t)
+	reviewID := handedOffWithAComment(t, server.URL, root, "GOAL-first")
+	listed := report(t, server.URL, reviewID, "/screen", daemon.ScreenWire{Screen: daemon.ScreenList, List: &daemon.ListWire{From: daemon.ScreenConclusion}})
+
+	postRound(t, server.URL, revisionWithBrief(root, reviewID, map[string]any{"background": "renamed it"}))
+
+	view := polledView(t, server.URL, reviewID)
+	if view.Screen != nil {
+		t.Errorf("expected the new Round to leave the Comment List, got %+v", view.Screen)
+	}
+	if view.Moves <= listed.Moves {
+		t.Errorf("expected leaving the list counted as a move past %d, got %d", listed.Moves, view.Moves)
+	}
+}

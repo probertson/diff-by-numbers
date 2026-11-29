@@ -66,6 +66,21 @@ func TestAWindowLeavesTheListLeftInAnotherWindow(t *testing.T) {
 	}
 }
 
+// A Revision Round puts every window back on the review, off the Comment
+// List, as dbn counts one more move.
+func TestAWindowLeavesTheListForARevisionRound(t *testing.T) {
+	m, _ := followedModel(t, tallStep())
+	m = catchUp(m, onTheList(1, daemon.ListWire{From: daemon.ScreenReview}))
+	revision := polled(tallStep(), 2)
+	revision.Posting, revision.Round = 2, 2
+
+	m = catchUp(m, revision)
+
+	if m.mode != modeReview {
+		t.Errorf("expected the window back on the review, got mode %d", m.mode)
+	}
+}
+
 func TestAWindowWritingANoteHoldsStillWhenTheListOpensElsewhere(t *testing.T) {
 	m, _, _ := draftingModel(t)
 	m = press(m, "c")
