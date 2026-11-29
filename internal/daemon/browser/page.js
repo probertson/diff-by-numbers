@@ -397,20 +397,26 @@
     });
   }
 
-  main.addEventListener("change", function (event) {
-    if (!event.target.matches("[data-wrap-lines]")) {
-      return;
-    }
-    wrapping = event.target.checked;
+  // setWrap makes the choice, from the switch or w, and redraws the stop for
+  // the keybar, whose w names what pressing it again does.
+  function setWrap(on) {
+    wrapping = on;
     try {
       window.localStorage.setItem(wrapKey, wrapping ? "on" : "off");
     } catch (error) {}
     showWrap();
+    redraw();
+  }
+
+  main.addEventListener("change", function (event) {
+    if (event.target.matches("[data-wrap-lines]")) {
+      setWrap(event.target.checked);
+    }
   });
 
   function redraw() {
     var seen = moves;
-    daemon.stop()
+    daemon.stop(wrapping)
       .then(function (html) {
         if (drafting) {
           return;
@@ -524,6 +530,9 @@
         if (drafting && acted.draft !== true) {
           drafting = false;
           redraw();
+        }
+        if (acted.wrap === true) {
+          setWrap(!wrapping);
         }
         if (acted.copy !== undefined && acted.copy !== "") {
           return navigator.clipboard.writeText(acted.copy).catch(function () {

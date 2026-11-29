@@ -217,7 +217,7 @@
 {{- end}}
 
 {{define "step" -}}
-<div class="progress"><span>Step {{.Number}} of {{.Count}}<span class="dim">  ·  {{.Seen}}/{{.Total}} changed lines seen</span></span><label class="wrap-toggle"><input type="checkbox" role="switch" data-wrap-lines> Wrap code lines</label></div>
+<div class="progress"><span>Step {{.Number}} of {{.Count}}<span class="dim">  ·  {{.Seen}}/{{.Total}} changed lines seen{{with .Comparison}}  ·  {{.}}{{end}}</span></span><label class="wrap-toggle"><input type="checkbox" role="switch" data-wrap-lines> Wrap code lines</label></div>
 <header class="step-header">
 {{- if .Chapter}}
 <p class="chapter">{{.Chapter}}</p>
@@ -238,6 +238,7 @@
 <li><span class="file">{{.File}}</span> <span class="dim">{{.Change}}{{if .Opaque}}, {{.Opaque}}{{else}}, {{.ChangedLines}} changed lines{{end}}</span></li>
 {{- end}}
 </ul>
+{{- range .Excerpts}}{{template "excerpt" .}}{{end}}
 {{- range .Comments}}{{template "comment" .}}{{end}}
 </section>
 {{- end}}
