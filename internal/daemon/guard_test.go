@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -115,6 +116,51 @@ func TestARequestAsTheTUISendsItIsLetThrough(t *testing.T) {
 
 		if status == http.StatusForbidden {
 			t.Errorf("%s: expected a request without a browser's headers let through, got %d", pattern, status)
+		}
+	}
+}
+
+func TestARequestToTheLoopbackAtAnotherPortIsLetThrough(t *testing.T) {
+	server, reviewID, routes := guarded(t)
+
+	for _, host := range []string{"localhost:1", "127.0.0.1:1", "localhost"} {
+		for _, pattern := range routes {
+			request := changingRequest(t, server.URL, pattern, reviewID)
+			request.Host = host
+
+			status := statusOf(t, request)
+
+			if status == http.StatusForbidden {
+				t.Errorf("%s to %s: expected a request to the loopback let through, got %d", pattern, host, status)
+			}
+		}
+	}
+}
+
+// refusal is what the daemon answers a request it refuses with.
+func refusal(t *testing.T, request *http.Request) string {
+	t.Helper()
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", request.Method, request.URL.Path, err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return strings.TrimSpace(string(body))
+}
+
+func TestEveryRefusalSaysWhyInOneShortLine(t *testing.T) {
+	server, reviewID, _ := guarded(t)
+	crossSite := changingRequest(t, server.URL, "POST /reviews/{review}/page/action", reviewID)
+	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	elsewhere := changingRequest(t, server.URL, "POST /reviews/{review}/page/action", reviewID)
+	elsewhere.Host = "rebound.example"
+
+	for _, request := range []*http.Request{crossSite, elsewhere} {
+		said := refusal(t, request)
+
+		if said != "dbn takes changes only from its own page" {
+			t.Errorf("expected the refusal to say why in one short line, got %q", said)
 		}
 	}
 }

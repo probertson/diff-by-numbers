@@ -40,40 +40,41 @@ func (r *routes) changing() []string {
 
 // guard refuses a request that could change something unless it is the
 // Reviewer's own: one sent from another website (the cross-origin check /mcp
-// has always had), or to an address other than the daemon's, which is what a
-// page reaching dbn through a rebound domain sends. A TUI sends neither a
-// browser's headers nor a Host but the daemon's, so it is let through; so is
-// every GET, which only reads. It sits in front of every route, so a route
-// added later is guarded as soon as it is reached by anything but a GET.
+// has always had), or to a host other than the loopback, which is what a page
+// reaching dbn through a rebound domain sends. A TUI sends neither a browser's
+// headers nor a Host but the loopback's, so it is let through; so is every
+// GET, which only reads. It sits in front of every route, so a route added
+// later is guarded as soon as it is reached by anything but a GET. Either
+// refusal says why in one line, which the page shows in its status line.
 func guard(next http.Handler) http.Handler {
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if changes(r.Method) && !toOwnAddress(r) {
-			http.Error(w, "dbn takes changes only at its own address", http.StatusForbidden)
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(refuse))
+	return protection.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if changes(r.Method) && !toLoopback(r) {
+			refuse(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	}))
 }
 
-// toOwnAddress reports whether a request names the daemon in its Host: a
-// loopback address, or localhost, at the port it arrived on.
-func toOwnAddress(r *http.Request) bool {
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok {
-		return false
-	}
-	_, port, err := net.SplitHostPort(local.String())
+// refuse answers a request guard refuses.
+func refuse(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "dbn takes changes only from its own page", http.StatusForbidden)
+}
+
+// toLoopback reports whether a request names the loopback in its Host:
+// localhost or a loopback address, at whatever port, since a port forwarded
+// to dbn's reaches it at another.
+func toLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
-		return false
-	}
-	host, hostPort, err := net.SplitHostPort(r.Host)
-	if err != nil || hostPort != port {
-		return false
+		host = r.Host
 	}
 	if host == "localhost" {
 		return true
 	}
-	ip := net.ParseIP(host)
+	ip := net.ParseIP(strings.Trim(host, "[]"))
 	return ip != nil && ip.IsLoopback()
 }
 
