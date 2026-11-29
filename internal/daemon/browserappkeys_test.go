@@ -126,6 +126,18 @@ func TestClickingAKeybarHintTakesItsAction(t *testing.T) {
 	eventually(t, server.URL, reviewID, onLine(2, 0))
 }
 
+func TestWWrapsThePagesCodeLinesAndChangesNothingOfTheReview(t *testing.T) {
+	server, reviewID, ctx := onALongFile(t)
+
+	do(t, ctx, chromedp.KeyEvent("w"))
+
+	waitFor(t, ctx, `document.body.classList.contains("wrap-lines") && document.querySelector("[data-wrap-lines]").checked`)
+	time.Sleep(300 * time.Millisecond) // for a change the key must not have made
+	if view := polledView(t, server.URL, reviewID); view.Moves != 0 || view.Reading != nil || view.Cursor != nil {
+		t.Errorf("expected wrapping to change nothing dbn holds, got %d moves, reading aids %+v and cursor %+v", view.Moves, view.Reading, view.Cursor)
+	}
+}
+
 func TestThePageFollowsAMoveTheTUIReports(t *testing.T) {
 	server, reviewID, ctx := onALongFile(t)
 	moved := daemon.ReviewCursorWire{

@@ -207,7 +207,7 @@ func TestThePagesKeybarOnAStepReadsAsTheTUIs(t *testing.T) {
 
 	own, persistent := keybarOf(t, stop(t, server.URL, reviewID))
 
-	if want := []string{"↑/↓ move", "<space>/v select", "y copy", "c comment"}; !slices.Equal(own, want) {
+	if want := []string{"↑/↓ move", "<space>/v select", "y copy", "c comment", "w wrap all lines"}; !slices.Equal(own, want) {
 		t.Errorf("expected the Step's own hints %q, got %q", want, own)
 	}
 	if want := []string{"→ go to Step", "g Overview", "l list"}; !slices.Equal(persistent, want) {
@@ -223,7 +223,7 @@ func TestThePagesKeybarWhileSelecting(t *testing.T) {
 
 	own, _ := keybarOf(t, stop(t, server.URL, reviewID))
 
-	if want := []string{"↑/↓ extend", "y copy", "c comment", "<esc> stop selecting"}; !slices.Equal(own, want) {
+	if want := []string{"↑/↓ extend", "y copy", "c comment", "w wrap all lines", "<esc> stop selecting"}; !slices.Equal(own, want) {
 		t.Errorf("expected the hints while selecting %q, got %q", want, own)
 	}
 }

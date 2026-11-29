@@ -166,16 +166,17 @@ func (d *Daemon) putHeld(view *ViewWire, reviewID string) {
 
 // pagedAt is where on the page of Step position a row of its pane is drawn,
 // as HeldCursorOf says of the cursor's row.
-func pagedAt(position int, line cursor.Row, source bool) CursorWire {
+func pagedAt(position int, line cursor.Row) CursorWire {
 	at := CursorWire{Step: position, Excerpt: -1}
+	if line.Ack >= 0 && line.Excerpt >= 0 {
+		at.Acknowledgement = line.Ack + 1
+	}
 	switch {
-	case line.Ack >= 0 || line.Excerpt < 0:
+	case line.Excerpt < 0:
 	case line.CodeLine && !fenceLine.MatchString(line.Text):
 		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
 	case line.Block > 0:
 		at.Excerpt, at.Block = line.Excerpt, line.Block
-	case source && line.InBlock > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.InBlock
 	default:
 		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
 	}
@@ -184,17 +185,17 @@ func pagedAt(position int, line cursor.Row, source bool) CursorWire {
 
 // HeldCursorOf is a cursor over the pane of Step position as dbn holds it, or
 // false where the Step has nowhere for it to stop. The page draws each
-// Document rendered, so in a Document the cursor is its block, even where the
-// pane shows the Document as source; in code, and on a line of a Document's
-// code block, it is the line. A code block's fence, which the page does not
-// draw, is the block. Anywhere the page does not draw, an Acknowledgement, is
-// in no Excerpt.
+// Document as the pane does, so in a Document formatted the cursor is its
+// block, and in one shown as source its line; in code, and on a line of a
+// Document's code block, it is the line. A code block's fence, which the page
+// does not draw, is the block. An Acknowledgement's stop, which the page does
+// not draw, is in no Excerpt; its expanded code is drawn as the Step's own is.
 func HeldCursorOf(position int, c cursor.Cursor) (ReviewCursorWire, bool) {
 	if len(c.Rows()) == 0 {
 		return ReviewCursorWire{}, false
 	}
 	line := c.Current()
-	at := pagedAt(position, line, c.Source())
+	at := pagedAt(position, line)
 	spot := SpotOf(line)
 	held := ReviewCursorWire{CursorWire: at, At: &spot}
 	if anchor, ok := c.Anchor(); ok {
