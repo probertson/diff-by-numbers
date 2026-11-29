@@ -69,15 +69,15 @@ func TestMovingTheCursorOntoALineOfCodeReportsTheLine(t *testing.T) {
 	}
 }
 
-// The page draws every Document rendered, so a line of one shown here as
-// source is followed as the block it lies in.
-func TestALineOfADocumentShownAsSourceReportsItsBlock(t *testing.T) {
+// The page shows a Document as source when the TUI does, so a line of one
+// shown here as source is followed as that line.
+func TestALineOfADocumentShownAsSourceReportsTheLine(t *testing.T) {
 	m, reports := followedModel(t, twoParagraphs())
 	m = press(m, "s")
 
 	press(press(press(m, "down"), "down"), "down") // onto line 4, the first paragraph's second
 
-	want := daemon.CursorWire{Step: 1, Excerpt: 0, Block: 2}
+	want := daemon.CursorWire{Step: 1, Excerpt: 0, Side: "new", Line: 4}
 	if got := reports.last(t); got != want {
 		t.Errorf("expected the cursor reported as %+v, got %+v", want, got)
 	}

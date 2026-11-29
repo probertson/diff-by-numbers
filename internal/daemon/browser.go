@@ -160,21 +160,26 @@ func (s *ScreenWire) check() error {
 // CursorWire is where the TUI's cursor is on a Step, as the TUI reports it and
 // the page reads it: a block of a Document Excerpt, or a line (a side and a
 // line number). Step is the review's position the cursor was reported at, so a
-// cursor left on one Step is never drawn on another. Excerpt is the Step's own
-// Excerpt it is in, or -1 for anywhere the page does not draw (an
-// Acknowledgement).
+// cursor left on one Step is never drawn on another. Acknowledgement is the
+// Acknowledgement whose expanded code the cursor is in, numbered from 1, or 0
+// for the Step's own Excerpts. Excerpt is the Excerpt it is in, among the
+// Step's own or that expansion's, or -1 for anywhere the page does not draw
+// (an Acknowledgement's stop).
 type CursorWire struct {
-	Step    int    `json:"step"`
-	Excerpt int    `json:"excerpt"`
-	Block   int    `json:"block,omitempty"`
-	Side    string `json:"side,omitempty"`
-	Line    int    `json:"line,omitempty"`
+	Step            int    `json:"step"`
+	Acknowledgement int    `json:"acknowledgement,omitempty"`
+	Excerpt         int    `json:"excerpt"`
+	Block           int    `json:"block,omitempty"`
+	Side            string `json:"side,omitempty"`
+	Line            int    `json:"line,omitempty"`
 }
 
 func (c *CursorWire) check() error {
 	switch {
 	case c.Step < 1:
 		return errors.New("a cursor is on a Step, numbered from 1")
+	case c.Acknowledgement < 0:
+		return errors.New("an Acknowledgement is numbered from 1")
 	case c.Excerpt < -1:
 		return fmt.Errorf("no Excerpt %d", c.Excerpt)
 	case c.Excerpt == -1 || c.Block > 0:
@@ -196,23 +201,33 @@ func (c CursorWire) place() string {
 	case c.Excerpt < 0:
 		return ""
 	case c.Block > 0:
-		return placeOfBlock(c.Step, c.Excerpt, c.Block)
+		return placeOfBlock(c.Step, c.Acknowledgement, c.Excerpt, c.Block)
 	}
-	return placeOfLine(c.Step, c.Excerpt, c.Side, c.Line)
+	return placeOfLine(c.Step, c.Acknowledgement, c.Excerpt, c.Side, c.Line)
 }
 
 // placeOfBlock and placeOfLine name the places on a Step's page the TUI's
-// cursor can be at: a block of one of its Excerpts, or a line of one. Each
+// cursor can be at: a block of one of its Excerpts, or a line of one, in the
+// Step's own Excerpts or (ack, from 1) an expanded Acknowledgement's. Each
 // element the page draws carries the places it is at (data-place), so the
 // daemon, marking the cursor as it draws a stop, and the page's script, marking
 // it on a cursor event, find the same elements by name alone. The Step is in
 // the name, so a cursor on another Step is at nothing drawn.
-func placeOfBlock(step, excerpt, block int) string {
-	return fmt.Sprintf("%d.%d.b%d", step, excerpt, block)
+func placeOfBlock(step, ack, excerpt, block int) string {
+	return fmt.Sprintf("%s.b%d", excerptPlace(step, ack, excerpt), block)
 }
 
-func placeOfLine(step, excerpt int, side string, line int) string {
-	return fmt.Sprintf("%d.%d.%s%d", step, excerpt, side, line)
+func placeOfLine(step, ack, excerpt int, side string, line int) string {
+	return fmt.Sprintf("%s.%s%d", excerptPlace(step, ack, excerpt), side, line)
+}
+
+// excerptPlace names an Excerpt of a Step's page: one of the Step's own (ack
+// 0), or one of an expanded Acknowledgement's.
+func excerptPlace(step, ack, excerpt int) string {
+	if ack > 0 {
+		return fmt.Sprintf("%d.a%d.%d", step, ack, excerpt)
+	}
+	return fmt.Sprintf("%d.%d", step, excerpt)
 }
 
 // pagePlaces holds what windows report of where the Reviewer is, beside the
@@ -307,10 +322,13 @@ func (d *Daemon) browserRoutes(mux *routes) {
 	// Each page loaded is given an id, which it names itself by for its
 	// draft (browsercomposer.go).
 	mux.HandleFunc("GET /reviews/{review}/page", d.onReview(func(session *review.Session, w http.ResponseWriter, _ *http.Request) {
-		d.servePage(w, "page", d.pageOf(session, d.windows.newPage(session.ReviewID())))
+		d.servePage(w, "page", d.pageOf(session, d.windows.newPage(session.ReviewID()), false))
 	}))
+	// The page says whether it wraps its code lines (?wrap=on), which dbn
+	// holds nothing of.
 	mux.HandleFunc("GET /reviews/{review}/page/stop", d.onReview(func(session *review.Session, w http.ResponseWriter, r *http.Request) {
-		d.servePage(w, "stop", d.pageOf(session, r.URL.Query().Get("page")).Stop)
+		query := r.URL.Query()
+		d.servePage(w, "stop", d.pageOf(session, query.Get("page"), query.Get("wrap") == "on").Stop)
 	}))
 	mux.HandleFunc("GET /reviews/{review}/page/events", d.onReview(d.serveEvents))
 	mux.HandleFunc("GET /reviews/{review}/page/image/{file...}", d.onReview(d.serveImage))
@@ -323,14 +341,17 @@ func (d *Daemon) browserRoutes(mux *routes) {
 }
 
 // pageOf reads what a page draws, under the lock, from the view the TUI is
-// sent, with the keybar of what the page offers where the review's cursor is,
-// and what its dock holds. It does not mark the review opened: a review is
-// opened in the TUI, never from the page.
-func (d *Daemon) pageOf(session *review.Session, page string) pageData {
+// sent and the reading aids dbn holds, with the keybar of what the page offers
+// where the review's cursor is, and what its dock holds. wrapped is whether
+// the page wraps its code lines, which is the page's own and only names the
+// keybar's w. It does not mark the review opened: a review is opened in the
+// TUI, never from the page.
+func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) pageData {
 	var view ViewWire
 	label := ""
 	var images documentImages
 	var held cursor.Cursor
+	var aids readingAids
 	onStep, commentHere := false, false
 	_ = d.locked(func() error {
 		view = toViewWire(session.View())
@@ -338,10 +359,11 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 		images = imagesOf(session)
 		held, onStep = d.heldCursor(session, view)
 		commentHere = onStep && held.OnCode() && len(commentsAt(session, view, held)) > 0
+		aids = d.heldReading(session, view)
 		return nil
 	})
 	place := d.places.get(session.ReviewID())
-	ctx := pageContext{images: images, screen: place.screen}
+	ctx := pageContext{images: images, screen: place.screen, expanded: aids.expanded, source: aids.Source}
 	if place.cursor != nil {
 		ctx.lit = []string{place.cursor.place()}
 	}
@@ -361,6 +383,7 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 		}
 	case choosing:
 		actions := actionContext(view, present.ScreenQuestions, held, onStep, commentHere)
+		actions.WrapAll = wrapped
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 		ctx.choice = &choiceData{}
 		for i, question := range questions {
@@ -371,6 +394,7 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 		}
 	default:
 		actions := actionContext(view, screen, held, onStep, commentHere)
+		actions.WrapAll = wrapped
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 	}
 	return newPageData(label, page, view, ctx)

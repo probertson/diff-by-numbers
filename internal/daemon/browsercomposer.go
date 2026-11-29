@@ -363,7 +363,7 @@ func litPlaces(position int, c cursor.Cursor) []string {
 		if !c.InSelection(i) && (c.Selecting() || i != c.At()) {
 			continue
 		}
-		if place := pagedAt(position, row, c.Source()).place(); place != "" && !slices.Contains(places, place) {
+		if place := pagedAt(position, row).place(); place != "" && !slices.Contains(places, place) {
 			places = append(places, place)
 		}
 	}

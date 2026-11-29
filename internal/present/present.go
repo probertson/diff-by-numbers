@@ -146,6 +146,20 @@ func StepRange(first, last int) string {
 	return fmt.Sprintf("Steps %d–%d", first, last)
 }
 
+// Comparison names what a Revision Round's code is shaded against (#44): the
+// previous round, or everything under review; "" in a first round. It never
+// names the ref: that can be long, a SHA, or differ per repository, and the
+// Overview's "Under review" already gives it.
+func Comparison(previousRound int, sincePrevious bool) string {
+	switch {
+	case previousRound == 0:
+		return ""
+	case sincePrevious:
+		return fmt.Sprintf("changes since round %d", previousRound)
+	}
+	return "all changes under review"
+}
+
 // LineRange names a run of a file's lines, e.g. "12–16", or "3" for one line.
 func LineRange(first, last int) string {
 	if first == last {
