@@ -132,16 +132,20 @@ func (d *Daemon) mutate(session *review.Session, w http.ResponseWriter, change f
 	fmt.Fprintln(w, "ok")
 }
 
-// Screen is a screen a TUI reports showing for a review, since dbn holds no
-// stop for some of what the Reviewer can be looking at: the conclusion screen
-// leaves dbn on the last Step, and the Inbox is the window's, not the review's.
-// On any other screen (ScreenReview) the page draws the stop dbn holds.
+// Screen is a screen a window shows for a review, since dbn holds no stop for
+// some of what the Reviewer can be looking at: the conclusion screen leaves
+// dbn on the last Step, the Hand Off check lists what is outstanding before a
+// Hand Off, and the Inbox is the window's, not the review's. On any other
+// screen (ScreenReview) the page draws the stop dbn holds. Every window shows
+// the screen the window used last set, as it does the cursor (#204), but the
+// Inbox, which only the window that went there shows.
 type Screen string
 
 const (
-	ScreenReview     Screen = "review"
-	ScreenConclusion Screen = "conclusion"
-	ScreenInbox      Screen = "inbox"
+	ScreenReview       Screen = "review"
+	ScreenConclusion   Screen = "conclusion"
+	ScreenHandOffCheck Screen = "hand-off-check"
+	ScreenInbox        Screen = "inbox"
 )
 
 // ScreenWire is the TUI's report of which screen it shows for a review.
@@ -151,7 +155,7 @@ type ScreenWire struct {
 
 func (s *ScreenWire) check() error {
 	switch s.Screen {
-	case ScreenReview, ScreenConclusion, ScreenInbox:
+	case ScreenReview, ScreenConclusion, ScreenHandOffCheck, ScreenInbox:
 		return nil
 	}
 	return fmt.Errorf("no screen %q", s.Screen)
@@ -225,10 +229,14 @@ type pagePlaces struct {
 }
 
 type pagePlace struct {
-	screen  Screen
-	cursor  *ReviewCursorWire
-	reading *ReadingWire
-	// moves counts the changes to the cursor and the reading aids.
+	screen Screen
+	// checkedFrom is the screen the Hand Off check was opened from, which
+	// leaving it goes back to.
+	checkedFrom Screen
+	cursor      *ReviewCursorWire
+	reading     *ReadingWire
+	// moves counts the changes to the screen, the cursor and the reading
+	// aids.
 	moves int
 }
 
@@ -256,8 +264,8 @@ func (p *pagePlaces) update(reviewID string, change func(*pagePlace)) {
 	p.of[reviewID] = place
 }
 
-// move changes the review's cursor or reading aids, and answers how many such
-// changes it has had.
+// move changes the review's screen, cursor or reading aids, and answers how
+// many such changes it has had.
 func (p *pagePlaces) move(reviewID string, change func(*pagePlace)) int {
 	moves := 0
 	p.update(reviewID, func(place *pagePlace) {
@@ -290,16 +298,29 @@ func readReport(w http.ResponseWriter, r *http.Request, what string, report inte
 	return true
 }
 
-// reportScreen takes a TUI's report of which screen it shows for a review, and
-// redraws the review's pages.
+// reportScreen takes a TUI's report of which screen it shows for a review,
+// which every other window follows, and redraws the review's pages. It
+// answers as a report of the cursor is answered (MovesWire).
 func (d *Daemon) reportScreen(session *review.Session, w http.ResponseWriter, r *http.Request) {
 	var report ScreenWire
 	if !readReport(w, r, "screen", &report) {
 		return
 	}
-	d.places.update(session.ReviewID(), func(place *pagePlace) { place.screen = report.Screen })
+	moves := d.toScreen(session.ReviewID(), report.Screen)
 	d.changed(session.ReviewID())
-	fmt.Fprintln(w, "ok")
+	answerMoves(w, moves)
+}
+
+// toScreen shows a screen in every window open on a review, and answers how
+// many moves the review has had. The Hand Off check remembers the screen it
+// was opened from.
+func (d *Daemon) toScreen(reviewID string, screen Screen) int {
+	return d.places.move(reviewID, func(place *pagePlace) {
+		if screen == ScreenHandOffCheck && place.screen != ScreenHandOffCheck {
+			place.checkedFrom = place.screen
+		}
+		place.screen = screen
+	})
 }
 
 // browserRoutes adds the Browser App's routes to the daemon's mux.
@@ -342,6 +363,11 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 	})
 	place := d.places.get(session.ReviewID())
 	ctx := pageContext{images: images, screen: place.screen}
+	// The Hand Off check takes over the dock, over the screen it was opened
+	// from.
+	if place.screen == ScreenHandOffCheck {
+		ctx.screen = place.checkedFrom
+	}
 	if place.cursor != nil {
 		ctx.lit = []string{place.cursor.place()}
 	}
@@ -369,6 +395,11 @@ func (d *Daemon) pageOf(session *review.Session, page string) pageData {
 				CarriedOver: question.CarriedOver, Chosen: i == chosen,
 			})
 		}
+	case screen == present.ScreenHandOffCheck:
+		actions := actionContext(view, screen, held, onStep, commentHere)
+		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
+		items, at, _ := d.checked(session, page)
+		ctx.check = newCheckData(items, at)
 	default:
 		actions := actionContext(view, screen, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)

@@ -395,8 +395,9 @@ type model struct {
 	openURL func(url string) error
 	// screenReport tells dbn which screen the window shows for a review, for
 	// the screens it holds no stop for (model.screen): the daemon when the TUI
-	// runs, a stand-in in a test. Nil reports nothing.
-	screenReport func(reviewID string, screen daemon.Screen)
+	// runs, a stand-in in a test. Nil reports nothing. It answers as
+	// cursorReport does.
+	screenReport func(reviewID string, screen daemon.Screen) int
 	// cursorReport tells dbn where the cursor is on a review, each time it
 	// moves, for the review's page and every other window to follow, and
 	// answers how many moves the review has had (daemon.MovesWire): the daemon
@@ -939,9 +940,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	reading, _ := m.readingAt()
 	next, cmd := m.update(msg)
 	if after, ok := next.(model); ok {
-		after.reportScreenChange(m)
+		refresh, isRefresh := msg.(refreshMsg)
+		after = after.reportScreenChange(m, isRefresh && refresh.polled)
 		after.reportDraftChange(m)
-		switch refresh, isRefresh := msg.(refreshMsg); {
+		switch {
 		case isRefresh && refresh.polled:
 		case isRefresh:
 			after = after.reportReading(nil).reportCursor(nil)
@@ -1289,12 +1291,13 @@ func (m model) updateConclusion(key string) (tea.Model, tea.Cmd) {
 // the conclusion screen, the quit guard — comes through here, so what a Hand
 // Off does is decided once.
 //
-// With an Agent Question unanswered it lists them first and waits to be told
-// to go on. It is a check, not a gate: what #114 lost was a question nobody
-// noticed, and "not yet" or "your call" is an honest answer a gate would push
-// the Reviewer to dress up as a decision (ADR-0017).
+// With an Agent Question unanswered, or a draft open in another window, it
+// lists them first and waits to be told to go on. It is a check, not a gate:
+// what #114 lost was a question nobody noticed, and "not yet" or "your call"
+// is an honest answer a gate would push the Reviewer to dress up as a
+// decision (ADR-0017).
 func (m model) handOff() (tea.Model, tea.Cmd) {
-	if len(m.unansweredQuestions()) > 0 {
+	if m.outstandingCount() > 0 {
 		m.handOffReturn = m.mode
 		m.questionCursor = 0
 		m.status = ""

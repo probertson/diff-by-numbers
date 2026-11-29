@@ -120,6 +120,7 @@ func (m *model) follow() {
 		return
 	}
 	m.moves = view.Moves
+	m.followScreen(*view)
 	if !m.inStep() {
 		return
 	}
@@ -128,6 +129,39 @@ func (m *model) follow() {
 	}
 	if held := view.Cursor; held != nil && held.At != nil && held.Step == view.Position {
 		m.followCursor(*held)
+	}
+}
+
+// followScreen shows the screen another window went to: into the Hand Off
+// check and out of it, onto the conclusion screen and back, and back to the
+// review once it is resumed. A window on any other screen of its own (the
+// Comment List, a choice of question) stays there, as one writing a note
+// holds still. The Inbox is the window's own, so another window going there
+// is not followed.
+func (m *model) followScreen(view daemon.ViewWire) {
+	switch {
+	case view.Screen == daemon.ScreenInbox:
+	case m.mode == modeDone:
+		if !view.Finished && !view.Concluded {
+			m.mode = modeReview
+		}
+	case view.Screen == daemon.ScreenHandOffCheck:
+		if m.mode == modeReview || m.mode == modeConclusion {
+			m.handOffReturn = m.mode
+			m.questionCursor = 0
+			m.mode = modeUnanswered
+		}
+	case m.mode == modeUnanswered:
+		m.mode = modeReview
+		if view.Screen == daemon.ScreenConclusion {
+			m.mode = modeConclusion
+		}
+	case view.Screen == daemon.ScreenConclusion:
+		if m.mode == modeReview && m.inStep() && view.Position == view.StepCount {
+			m.mode = modeConclusion
+		}
+	case view.Screen == daemon.ScreenReview && m.mode == modeConclusion:
+		m.mode = modeReview
 	}
 }
 

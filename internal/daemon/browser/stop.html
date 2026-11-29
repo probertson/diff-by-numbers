@@ -1,12 +1,13 @@
 {{define "stop" -}}
 <div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}"{{if .Keys}} data-keys="{{.Keys}}"{{end}}>
-{{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else}}
+{{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else if .Conclusion}}{{template "conclusion" .Conclusion}}{{else}}
 <p class="notice">{{.Notice}}</p>
 {{- end}}
 {{- if .Keybar}}
 <footer class="dock{{if .Open}} open{{end}}">
 {{- with .Composer}}{{template "composer" .}}{{end}}
 {{- with .Choice}}{{template "choice" .}}{{end}}
+{{- with .Check}}{{template "check" .}}{{end}}
 <p class="status" data-status hidden></p>
 {{- with .Keybar}}
 <div class="keybar-row own">{{range .Own}}{{template "hint" .}}{{end}}</div>
@@ -37,6 +38,33 @@
 <li{{if .Chosen}} class="chosen"{{end}}><span class="dim">#{{.ID}}{{if .CarriedOver}} · carried over{{end}}</span> {{.Text}}{{if .Answer}}<br><span class="dim">you answered: {{.Answer}}</span>{{end}}</li>
 {{- end}}
 </ol>
+</section>
+{{- end}}
+
+{{define "conclusion" -}}
+<header class="step-header"><h1>End of review</h1></header>
+{{- range .Going}}
+<p class="going">{{.}}</p>
+{{- end}}
+{{- if .Nothing}}
+<p class="dim">No Comments — handing off completes the review.</p>
+{{- end}}
+<p class="going">Press h to hand off to your agent.</p>
+{{- end}}
+
+{{define "check" -}}
+<section class="check">
+<p class="composer-heading">Before you hand off</p>
+<p class="dim">Your agent can still act on these if you hand off now: an unanswered question goes back marked unanswered, and a draft not yet saved never reaches it.</p>
+<ul class="choice-list">
+{{- range .Items}}
+<li{{if .Chosen}} class="chosen"{{end}}><b>{{.What}}</b><br><span class="dim">{{.Where}}</span></li>
+{{- end}}
+</ul>
+<div class="composer-buttons">
+<span></span>
+<span><button type="button" tabindex="-1" data-action="close-check">Back <kbd>esc</kbd></button> <button type="button" tabindex="-1" data-action="go-to-question">Go to it <kbd>enter</kbd></button> <button type="button" class="primary" tabindex="-1" data-action="hand-off-anyway">Hand off anyway <kbd>h</kbd></button></span>
+</div>
 </section>
 {{- end}}
 

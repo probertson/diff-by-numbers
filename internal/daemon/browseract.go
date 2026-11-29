@@ -53,7 +53,7 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	present.Continue: advanceStop,
 	present.Advance:  advanceStop,
 	present.Back:     stopMove((*review.Session).Back),
-	present.Overview: stopMove(func(s *review.Session) error { return s.GoTo(0) }),
+	present.Overview: toOverview,
 	present.Chapter: func(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 		if len(action.Key) != 1 || action.Key[0] < '1' || action.Key[0] > '9' {
 			return ActedWire{}, fmt.Errorf("%w: a Chapter is gone to by its digit", errNotHere)
@@ -61,8 +61,8 @@ var pageHandlers = map[present.ActionID]pageHandler{
 		return stopMove(func(s *review.Session) error { return s.GoToChapter(int(action.Key[0] - '0')) })(d, session, action)
 	},
 
-	present.Up:   orChoice(-1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(-1)) })),
-	present.Down: orChoice(1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(1)) })),
+	present.Up:   orCheck(-1, orChoice(-1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(-1)) }))),
+	present.Down: orCheck(1, orChoice(1, cursorMove(func(c *cursor.Cursor) string { return blockedStatus(c.Move(1)) }))),
 	present.ExtendUp: onCode(func(c *cursor.Cursor) string {
 		return blockedStatus(c.Extend(-1))
 	}),
@@ -91,6 +91,16 @@ var pageHandlers = map[present.ActionID]pageHandler{
 	present.AnswerChosen:    onPage(answerChosen),
 	present.WithdrawCarried: onPage(withdrawCarried),
 	present.CloseQuestions:  onPage(closeChoice),
+
+	present.HandOff:         handOff,
+	present.GoToQuestion:    goToChecked,
+	present.HandOffAnyway:   handOffAnyway,
+	present.CloseCheck:      closeCheck,
+	present.LeaveConclusion: leaveConclusion,
+	present.Resume:          resume,
+	// The page goes into a Revision Round as it arrives, rather than holding
+	// on the handed-off screen until told to, so there is nothing to do.
+	present.ReviewRevision: func(*Daemon, *review.Session, ActionWire) (ActedWire, error) { return ActedWire{}, nil },
 }
 
 // pageLater are actions the page does not offer yet, which it leaves to the
@@ -100,16 +110,14 @@ var pageLater = map[present.ActionID]bool{
 	present.ReRaise: true, present.Wrap: true, present.Source: true, present.Compare: true,
 	present.EditListed: true, present.WithdrawListed: true, present.CloseList: true,
 	present.ReRaiseChosen: true, present.CloseReRaise: true,
-	present.GoToQuestion: true, present.HandOffAnyway: true, present.CloseCheck: true,
-	present.ReviewRevision: true, present.Resume: true, present.LeaveConclusion: true,
-	present.List: true, present.HandOff: true,
+	present.List: true,
 }
 
-// pageScreens are the screens the page acts on. The conclusion screen and the
-// handed-off one come with Hand Off (#218).
+// pageScreens are the screens the page acts on.
 var pageScreens = []present.Screen{
 	present.ScreenWaiting, present.ScreenOverview, present.ScreenIntro, present.ScreenStep,
-	present.ScreenNote, present.ScreenQuestions,
+	present.ScreenConclusion, present.ScreenNote, present.ScreenHandOffCheck, present.ScreenQuestions,
+	present.ScreenDone,
 }
 
 // pageOffers reports whether the page offers an action: one that is not the
@@ -188,6 +196,8 @@ func screenOf(view ViewWire, screen Screen) (present.Screen, bool) {
 		return present.ScreenDone, true
 	case screen == ScreenConclusion:
 		return present.ScreenConclusion, true
+	case screen == ScreenHandOffCheck:
+		return present.ScreenHandOffCheck, true
 	case !view.Posted:
 		return present.ScreenWaiting, true
 	case view.Step != nil:
@@ -208,21 +218,6 @@ func stopMove(move func(*review.Session) error) pageHandler {
 		d.changed(session.ReviewID())
 		return ActedWire{}, nil
 	}
-}
-
-// advanceStop goes on to the next stop. Past the last Step is the conclusion
-// screen, which the page does not show yet (#218), so there it stays.
-func advanceStop(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
-	var last bool
-	_ = d.locked(func() error {
-		view := toViewWire(session.View())
-		last = view.Step != nil && view.Position == view.StepCount
-		return nil
-	})
-	if last {
-		return ActedWire{}, nil
-	}
-	return stopMove((*review.Session).Advance)(d, session, action)
 }
 
 // cursorMove is an action that moves the review's cursor over the Step in
@@ -493,7 +488,7 @@ func pageKeys(c present.Context) string {
 			if !ok || !offeredHere(action, c.Screen) {
 				continue
 			}
-			if !slices.Contains([]present.Screen{present.ScreenStep, present.ScreenQuestions}, c.Screen) &&
+			if !slices.Contains([]present.Screen{present.ScreenStep, present.ScreenQuestions, present.ScreenHandOffCheck}, c.Screen) &&
 				(action.ID == present.Up || action.ID == present.Down) {
 				continue
 			}

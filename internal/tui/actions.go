@@ -209,7 +209,13 @@ var handlers = map[present.ActionID]handler{
 
 	present.GoToQuestion: func(m model, _ keyPress) (tea.Model, tea.Cmd) {
 		unanswered := m.unansweredQuestions()
+		if m.questionCursor >= m.outstandingCount() {
+			return m, nil
+		}
+		// A draft is finished in the window it is open in.
 		if m.questionCursor >= len(unanswered) {
+			m.mode = m.handOffReturn
+			m.status = "finish the draft in the window it is open in"
 			return m, nil
 		}
 		// The Overview, for a question asked on the Round.
@@ -326,7 +332,7 @@ func (m model) move(press keyPress, by int) (tea.Model, tea.Cmd) {
 	case present.ScreenReRaise:
 		m.reraiseCursor = nudge(m.reraiseCursor, len(m.reRaisableDispositions()))
 	case present.ScreenHandOffCheck:
-		m.questionCursor = nudge(m.questionCursor, len(m.unansweredQuestions()))
+		m.questionCursor = nudge(m.questionCursor, m.outstandingCount())
 	case present.ScreenQuestions:
 		m.questionCursor = nudge(m.questionCursor, len(m.questionsHere()))
 	default:

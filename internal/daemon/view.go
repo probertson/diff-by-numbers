@@ -384,10 +384,11 @@ type ViewWire struct {
 	// UnchangedSincePrevious says, per Step, that nothing it shows changed since.
 	Withdrawn              []WithdrawalWire `json:"withdrawn,omitempty"`
 	UnchangedSincePrevious []bool           `json:"unchanged_since_previous,omitempty"`
-	// Cursor and Reading are the review's cursor and reading aids, as the
-	// window that changed them last left them, which every window follows;
-	// each is nil until a window has reported it. Moves counts the changes to
-	// either (MovesWire).
+	// Screen, Cursor and Reading are the review's screen, cursor and reading
+	// aids, as the window that changed them last left them, which every
+	// window follows; the cursor and the reading aids are nil until a window
+	// has reported them. Moves counts the changes to any of them (MovesWire).
+	Screen  Screen            `json:"screen,omitempty"`
 	Cursor  *ReviewCursorWire `json:"cursor,omitempty"`
 	Reading *ReadingWire      `json:"reading,omitempty"`
 	Moves   int               `json:"moves,omitempty"`

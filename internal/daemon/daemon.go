@@ -521,18 +521,8 @@ func (d *Daemon) routes() *routes {
 		d.mutate(session, w, func() error { return session.WithdrawComment(id) })
 	}))
 
-	// A Hand Off is one of the events a `dbn wait` is waiting for, so it wakes
-	// every poll open on the review. Whether the agent is told is then a fact
-	// about this Hand Off, not an earlier one the Reviewer since took back.
-	mux.HandleFunc("POST /reviews/{review}/finish", d.navHandler(func(session *review.Session) error {
-		if err := session.Finish(); err != nil {
-			return err
-		}
-		d.waitersOf(session.ReviewID()).told = false
-		d.wake(session.ReviewID())
-		return nil
-	}))
-	mux.HandleFunc("POST /reviews/{review}/reopen", d.navHandler((*review.Session).Reopen))
+	mux.HandleFunc("POST /reviews/{review}/finish", d.navHandler(d.finish))
+	mux.HandleFunc("POST /reviews/{review}/reopen", d.navHandler(d.reopen))
 
 	mux.HandleFunc("POST /reviews/{review}/reraise/{id}", d.onReview(func(session *review.Session, w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.Atoi(r.PathValue("id"))
@@ -884,8 +874,14 @@ func (d *Daemon) postRound(_ context.Context, _ *mcp.CallToolRequest, in wireRou
 	}
 	// A Revision Round or a Replacement puts a new Round under every window
 	// open on the review. The cursor and reading aids held were over the Round
-	// it replaces, whose Steps it numbers afresh, so none of them is held over.
-	d.places.update(session.ReviewID(), func(place *pagePlace) { place.cursor, place.reading = nil, nil })
+	// it replaces, whose Steps it numbers afresh, so none of them is held over,
+	// and nothing of it is left to check before a Hand Off.
+	d.places.update(session.ReviewID(), func(place *pagePlace) {
+		place.cursor, place.reading = nil, nil
+		if place.screen == ScreenHandOffCheck {
+			place.screen = ScreenReview
+		}
+	})
 	d.windows.newRound(session.ReviewID())
 	d.changed(session.ReviewID())
 	return nil, postResult{

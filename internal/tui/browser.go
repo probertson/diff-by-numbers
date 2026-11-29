@@ -71,12 +71,16 @@ func (m model) openPage() model {
 	return m
 }
 
-// screen is which of the screens the page tells apart this window shows for
-// the review it has open: the conclusion screen, or anything reached from it,
-// which dbn holds no stop for since it stays on the last Step; or any other,
-// which the page draws from where dbn holds the Reviewer.
+// screen is which of the screens dbn tells apart this window shows for the
+// review it has open: the Hand Off check, which every window shows; the
+// conclusion screen, or anything reached from it, which dbn holds no stop for
+// since it stays on the last Step; or any other, which the page draws from
+// where dbn holds the Reviewer.
 func (m model) screen() daemon.Screen {
-	if m.pastTheLastStep() {
+	switch {
+	case m.mode == modeUnanswered:
+		return daemon.ScreenHandOffCheck
+	case m.pastTheLastStep():
 		return daemon.ScreenConclusion
 	}
 	return daemon.ScreenReview
@@ -84,31 +88,38 @@ func (m model) screen() daemon.Screen {
 
 // reportScreenChange tells dbn what changed between the window as it was and
 // as it is: a review set aside for the Inbox, a review opened, or a move to or
-// from the conclusion screen. Nothing else is reported, since the page follows
-// every other move from dbn itself.
-func (m model) reportScreenChange(was model) {
+// from the conclusion screen or the Hand Off check, which every other window
+// follows. Nothing else is reported, since the page follows every other move
+// from dbn itself, and nor is a screen a poll brought from another window,
+// which dbn shows already. The window has then heard of every move up to its
+// own.
+func (m model) reportScreenChange(was model, polled bool) model {
 	if m.screenReport == nil {
-		return
+		return m
 	}
 	before, now := was.client.review, m.client.review
 	if before == now {
-		if now != "" && was.screen() != m.screen() {
-			m.screenReport(now, m.screen())
+		if now != "" && !polled && was.screen() != m.screen() {
+			m.moves = max(m.moves, m.screenReport(now, m.screen()))
 		}
-		return
+		return m
 	}
 	if before != "" {
 		m.screenReport(before, daemon.ScreenInbox)
 	}
+	// A review opened has the moves made before it to catch up on, so its
+	// report is not taken as having heard of them.
 	if now != "" {
 		m.screenReport(now, m.screen())
 	}
+	return m
 }
 
-// reportScreen tells dbn which screen the window shows for a review. Like an
-// intent, a failure is left for the next poll to surface.
-func (c client) reportScreen(reviewID string, screen daemon.Screen) {
-	c.on(reviewID).report("/screen", daemon.ScreenWire{Screen: screen})
+// reportScreen tells dbn which screen the window shows for a review, answering
+// as reportCursor does. Like an intent, a failure is left for the next poll to
+// surface.
+func (c client) reportScreen(reviewID string, screen daemon.Screen) int {
+	return c.on(reviewID).reportMove("/screen", daemon.ScreenWire{Screen: screen})
 }
 
 // reportCursor tells dbn where the cursor is on a review, for the review's page
