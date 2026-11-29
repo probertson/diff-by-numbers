@@ -6,12 +6,33 @@
 // cursor's itself when it draws a stop. The page acts too, by passing on the
 // keys and clicks the stop says it takes, as actions for dbn to take (below).
 // It reaches dbn only through daemon.js.
+//
+// While the page's composer is open, the page holds still: it neither swaps
+// in a stop nor follows the cursor, so what is typed is never wiped and the
+// block it is anchored to stays lit. It catches up once the composer is saved
+// or canceled.
 (function () {
   var body = document.body;
   var main = document.getElementById("stop");
   var connection = document.getElementById("connection");
   var cursor = { place: "" }; // the last cursor event's
   var moves = 0; // cursor events so far
+  var drafting = false; // the composer is open, and the page holds still
+
+  function composerText() {
+    var box = main.querySelector("[data-composer]");
+    return box !== null ? box.value : undefined;
+  }
+
+  // focusComposer puts the caret at the end of what the composer opened with.
+  function focusComposer() {
+    var box = main.querySelector("[data-composer]");
+    if (box === null) {
+      return;
+    }
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
 
   function all(selector) {
     return Array.prototype.slice.call(main.querySelectorAll(selector));
@@ -391,8 +412,13 @@
     var seen = moves;
     daemon.stop()
       .then(function (html) {
+        if (drafting) {
+          return;
+        }
         var was = keyOf(main);
         main.innerHTML = html;
+        drafting = main.querySelector("[data-composer]") !== null;
+        focusComposer();
         showStatus();
         showWrap();
         markComments();
@@ -401,8 +427,9 @@
         }
         say("");
         // The stop was drawn with the cursor marked as it was then, which a
-        // move reported while it was on its way may have overtaken.
-        if (moves !== seen) {
+        // move reported while it was on its way may have overtaken; with the
+        // composer open, it was drawn with what that is anchored to lit.
+        if (moves !== seen && !drafting) {
           showCursor(cursor.place);
         } else {
           reveal(all(".cursor"));
@@ -485,13 +512,19 @@
   var acting = Promise.resolve();
 
   function act(action, key) {
+    var text = action === "save" ? composerText() : undefined;
     acting = acting
       .then(function () {
-        return daemon.act(action, key);
+        return daemon.act(action, key, text);
       })
       .then(function (acted) {
         status = acted.status !== undefined ? acted.status : "";
         showStatus();
+        // The composer was saved or canceled: the page catches up.
+        if (drafting && acted.draft !== true) {
+          drafting = false;
+          redraw();
+        }
         if (acted.copy !== undefined && acted.copy !== "") {
           return navigator.clipboard.writeText(acted.copy).catch(function () {
             status = "the browser would not let dbn copy the Anchor";
@@ -504,6 +537,21 @@
         showStatus();
       });
   }
+
+  // In the composer, Enter adds a line, as in any text box, cmd/ctrl+Enter
+  // saves and Esc cancels; every other key is the text box's.
+  document.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented || !(event.target instanceof Element) || !event.target.matches("[data-composer]")) {
+      return;
+    }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+      event.preventDefault();
+      act("save", "");
+    } else if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      act("cancel", "");
+    }
+  });
 
   document.addEventListener("keydown", function (event) {
     if (event.defaultPrevented || inTextBox(event.target)) {
@@ -545,7 +593,9 @@
     cursor: function (moved) {
       cursor = moved;
       moves++;
-      showCursor(cursor.place);
+      if (!drafting) {
+        showCursor(cursor.place);
+      }
       redraw();
     },
     // Opening again after losing dbn may have missed moves, so read what is

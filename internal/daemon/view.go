@@ -391,6 +391,9 @@ type ViewWire struct {
 	Cursor  *ReviewCursorWire `json:"cursor,omitempty"`
 	Reading *ReadingWire      `json:"reading,omitempty"`
 	Moves   int               `json:"moves,omitempty"`
+	// Drafts are the windows with a draft open: a Comment or an Answer being
+	// written, which Hand Off warns of.
+	Drafts []DraftWire `json:"drafts,omitempty"`
 }
 
 // WithdrawalWire is a run of lines the previous round had and this one removed.

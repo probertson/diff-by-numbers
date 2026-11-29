@@ -75,6 +75,10 @@ type Daemon struct {
 	// brightens (#187) and every window follows; and its reading aids, which
 	// every window follows too.
 	places pagePlaces
+	// windows are what dbn knows of each window open on a review beside where
+	// the Reviewer is: which have a draft open, and what each page's dock
+	// holds (browsercomposer.go).
+	windows windows
 }
 
 // Option configures a Daemon at construction.
@@ -128,6 +132,7 @@ func (d *Daemon) release(id string) {
 	delete(d.reviews, id)
 	delete(d.waiting, id)
 	d.places.forget(id)
+	d.windows.forget(id)
 	for i, held := range d.order {
 		if held == id {
 			d.order = append(d.order[:i], d.order[i+1:]...)
@@ -323,6 +328,9 @@ func watchForQuitKey(onQuit func()) (func(), error) {
 // ExcerptIndex then counts. Blocks says the selection is of a Document's
 // blocks, each end naming a row of the block at that end.
 type anchorRequest struct {
+	// Step is the Step the selection is in, numbered from 1, or 0 for the Step
+	// in view (review.AnchorTarget).
+	Step                 int          `json:"step,omitempty"`
 	AcknowledgementIndex *int         `json:"acknowledgement_index,omitempty"`
 	ExcerptIndex         int          `json:"excerpt_index"`
 	Start                endpointWire `json:"start"`
@@ -337,6 +345,7 @@ type endpointWire struct {
 
 func (r anchorRequest) target() review.AnchorTarget {
 	return review.AnchorTarget{
+		Step:            r.Step,
 		Acknowledgement: r.AcknowledgementIndex,
 		ExcerptIndex:    r.ExcerptIndex,
 		Start:           review.AnchorEndpoint{Side: review.Side(r.Start.Side), Line: r.Start.Line},
@@ -877,6 +886,7 @@ func (d *Daemon) postRound(_ context.Context, _ *mcp.CallToolRequest, in wireRou
 	// open on the review. The cursor and reading aids held were over the Round
 	// it replaces, whose Steps it numbers afresh, so none of them is held over.
 	d.places.update(session.ReviewID(), func(place *pagePlace) { place.cursor, place.reading = nil, nil })
+	d.windows.newRound(session.ReviewID())
 	d.changed(session.ReviewID())
 	return nil, postResult{
 		Accepted:    true,

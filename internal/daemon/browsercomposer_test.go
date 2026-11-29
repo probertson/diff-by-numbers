@@ -1,0 +1,279 @@
+package daemon_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/probertson/diff-by-numbers/internal/daemon"
+	"github.com/probertson/diff-by-numbers/internal/present"
+)
+
+// openPage loads a review's page, as a browser does, and answers the id dbn
+// gave it.
+func openPage(t *testing.T, baseURL, reviewID string) string {
+	t.Helper()
+	id := regexp.MustCompile(`data-page="([^"]+)"`).FindStringSubmatch(get(t, baseURL+daemon.PagePath(reviewID)))
+	if id == nil {
+		t.Fatal("expected the page to carry the id dbn gave it")
+	}
+	return id[1]
+}
+
+// pageWrites posts an action from a page, naming it, with the text it
+// carries, if any, and fails the test unless it is taken.
+func pageWrites(t *testing.T, baseURL, reviewID, page string, action present.ActionID, text string) daemon.ActedWire {
+	t.Helper()
+	acted, status := pageAct(t, baseURL, reviewID, daemon.ActionWire{Action: action, Page: page, Text: text})
+	if status != http.StatusOK {
+		t.Fatalf("expected %q taken, got %d", action, status)
+	}
+	return acted
+}
+
+func TestThePageRaisesACommentOnTheReviewsSelection(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageActs(t, server.URL, reviewID, present.Down, present.Select, present.Down)
+
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-the-guard")
+
+	comments := polledView(t, server.URL, reviewID).Comments
+	if len(comments) != 1 || comments[0].Note != "NOTE-the-guard" {
+		t.Fatalf("expected one Comment with the note written, got %+v", comments)
+	}
+	if got := comments[0].Segments; len(got) != 2 || got[0] != (daemon.SegmentWire{Side: "old", FirstLine: 2, LastLine: 2}) ||
+		got[1] != (daemon.SegmentWire{Side: "new", FirstLine: 2, LastLine: 2}) {
+		t.Errorf("expected the Comment anchored to the selection, old line 2 to new line 2, got %+v", got)
+	}
+}
+
+func TestAPagesDraftKeepsTheSelectionItBeganOn(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageActs(t, server.URL, reviewID, present.Down)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+
+	report(t, server.URL, reviewID, "/cursor", onNewLine(3))
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-held")
+
+	comments := polledView(t, server.URL, reviewID).Comments
+	if len(comments) != 1 || len(comments[0].Segments) != 1 ||
+		comments[0].Segments[0] != (daemon.SegmentWire{Side: "old", FirstLine: 2, LastLine: 2}) {
+		t.Errorf("expected the Comment on old line 2, where its draft began, got %+v", comments)
+	}
+}
+
+func TestThePageEditsAndDeletesTheCommentAtTheCursor(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-first")
+
+	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-second")
+
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 1 || comments[0].Note != "NOTE-second" {
+		t.Fatalf("expected the Comment edited, got %+v", comments)
+	}
+	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
+	pageWrites(t, server.URL, reviewID, page, present.Delete, "")
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 0 {
+		t.Errorf("expected the Comment deleted, got %+v", comments)
+	}
+}
+
+func TestCancellingTheComposerSavesNothing(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+
+	pageWrites(t, server.URL, reviewID, page, present.Cancel, "")
+
+	view := polledView(t, server.URL, reviewID)
+	if len(view.Comments) != 0 {
+		t.Errorf("expected nothing raised, got %+v", view.Comments)
+	}
+	if len(view.Drafts) != 0 {
+		t.Errorf("expected no draft open once canceled, got %+v", view.Drafts)
+	}
+}
+
+func TestThePageAnswersAndChangesAnAnswer(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	posted := postRound(t, server.URL, askingOnStep1(featureRepo(t), "QUESTION-the-one"))
+	httpPost(t, reviewURL(server.URL, posted.ReviewID)+"/advance")
+	page := openPage(t, server.URL, posted.ReviewID)
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Save, "ANSWER-first")
+
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Save, "ANSWER-second")
+
+	if questions := polledView(t, server.URL, posted.ReviewID).Questions; len(questions) != 1 || questions[0].Answer != "ANSWER-second" {
+		t.Errorf("expected the Answer changed, got %+v", questions)
+	}
+}
+
+func TestThePageWithdrawsACarriedOverQuestion(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	root := featureRepo(t)
+	posted := postRound(t, server.URL, askingOnStep1(root, "QUESTION-kept", "QUESTION-dropped"))
+	review := reviewURL(server.URL, posted.ReviewID)
+	answer(t, review, 1, "ANSWER-kept")
+	answer(t, review, 2, "ANSWER-dropped")
+	replacement := minimalRound(root)
+	replacement["replaces"] = posted.ReviewID
+	postRound(t, server.URL, replacement)
+	page := openPage(t, server.URL, posted.ReviewID)
+
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Down, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.WithdrawCarried, "")
+
+	questions := polledView(t, server.URL, posted.ReviewID).Questions
+	if len(questions) != 1 || questions[0].Text != "QUESTION-kept" {
+		t.Errorf("expected only the second question withdrawn, got %+v", questions)
+	}
+}
+
+// httpPostJSON posts a body as JSON, as the TUI posts a report, and fails
+// the test unless it is taken.
+func httpPostJSON(t *testing.T, url string, body any) {
+	t.Helper()
+	data, _ := json.Marshal(body)
+	response, err := http.Post(url, "application/json", bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("POST %s: %v", url, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("POST %s answered %s", url, response.Status)
+	}
+}
+
+// pageStop is the stop a page fetches, drawn for that page.
+func pageStop(t *testing.T, baseURL, reviewID, page string) string {
+	t.Helper()
+	return get(t, reviewURL(baseURL, reviewID)+"/page/stop?page="+page)
+}
+
+func TestTheComposerNamesItsPlaceAndQuotesIt(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageActs(t, server.URL, reviewID, present.Down)
+
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+
+	out := pageStop(t, server.URL, reviewID, page)
+	for _, want := range []string{
+		`<footer class="dock open">`, "New Comment · fetch.ts", "the old guard",
+		`data-action="cancel">Cancel`, `data-action="save">Save`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected the composer's stop to hold %q, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Delete Comment") {
+		t.Errorf("expected a new Comment to offer nothing to delete, got:\n%s", out)
+	}
+	if own, persistent := keybarOf(t, out); !slices.Equal(own, []string{"⌘/ctrl+enter save", "<esc> cancel", "enter new line"}) || len(persistent) != 0 {
+		t.Errorf("expected the keybar to offer only save, cancel and new line, got %q and %q", own, persistent)
+	}
+	if tag := openingTag(out, `data-side="old" data-line="2"`); !isTheCursors(tag) {
+		t.Errorf("expected the line the composer is anchored to lit, got %q", tag)
+	}
+}
+
+func TestEditingOffersToDeleteTheComment(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-to-edit")
+
+	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
+
+	out := pageStop(t, server.URL, reviewID, page)
+	for _, want := range []string{"Editing #1 · fetch.ts", "Delete Comment", "NOTE-to-edit</textarea>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected the edit's stop to hold %q, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestOnlyThePageWritingHasItsComposerOpen(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	writing, other := openPage(t, server.URL, reviewID), openPage(t, server.URL, reviewID)
+
+	pageWrites(t, server.URL, reviewID, writing, present.Comment, "")
+
+	if out := pageStop(t, server.URL, reviewID, other); strings.Contains(out, "dock open") || strings.Contains(out, "data-composer") {
+		t.Errorf("expected another page's dock to hold only its keybar, got:\n%s", out)
+	}
+	if drafts := polledView(t, server.URL, reviewID).Drafts; len(drafts) != 1 || drafts[0] != (daemon.DraftWire{Window: writing, Page: true}) {
+		t.Errorf("expected the page writing listed with a draft open, got %+v", drafts)
+	}
+}
+
+func TestATUIWindowsDraftIsListed(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+
+	httpPostJSON(t, reviewURL(server.URL, reviewID)+"/draft", daemon.DraftReportWire{Window: "WINDOW-tui", Open: true})
+
+	if drafts := polledView(t, server.URL, reviewID).Drafts; len(drafts) != 1 || drafts[0] != (daemon.DraftWire{Window: "WINDOW-tui"}) {
+		t.Fatalf("expected the TUI window listed with a draft open, got %+v", drafts)
+	}
+	httpPostJSON(t, reviewURL(server.URL, reviewID)+"/draft", daemon.DraftReportWire{Window: "WINDOW-tui"})
+	if drafts := polledView(t, server.URL, reviewID).Drafts; len(drafts) != 0 {
+		t.Errorf("expected the draft gone once closed, got %+v", drafts)
+	}
+}
+
+func TestAPagesDraftGoesWhenItsChangeStreamCloses(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	ctx, closePage := context.WithCancel(context.Background())
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, reviewURL(server.URL, reviewID)+"/page/events?page="+page, nil)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("GET /page/events: %v", err)
+	}
+	defer response.Body.Close()
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+
+	closePage()
+
+	for deadline := time.Now().Add(2 * time.Second); len(polledView(t, server.URL, reviewID).Drafts) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("expected the page's draft gone once its change stream closed")
+		}
+	}
+}

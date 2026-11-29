@@ -103,7 +103,7 @@ func submitComment(m model, note string) string {
 			return "Comment updated"
 		}
 		return "could not update the Comment"
-	case m.client.raiseComment(m.pendingSel, note):
+	case m.client.raiseComment(m.view.Position, m.pendingSel, note):
 		return "Comment added"
 	}
 	return "could not add the Comment"

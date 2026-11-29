@@ -4,15 +4,19 @@
 // some other way would need only another version of this.
 var daemon = (function () {
   var body = document.body;
+  // The id dbn gave the page, which it names itself by, so that dbn knows
+  // what its composer holds and when it closes.
+  var page = encodeURIComponent(body.getAttribute("data-page"));
 
   // act asks dbn to take an action from the shared list, named by its ID and
-  // the key that named it, and gives what dbn answered: what to tell the
-  // Reviewer, and any text to copy.
-  function act(action, key) {
+  // the key that named it, with the text the composer sends in saving, and
+  // gives what dbn answered: what to tell the Reviewer, any text to copy, and
+  // whether the composer is open.
+  function act(action, key, text) {
     return fetch(body.getAttribute("data-action-url"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: action, key: key }),
+      body: JSON.stringify({ action: action, key: key, page: body.getAttribute("data-page"), text: text }),
       cache: "no-store",
     }).then(function (response) {
       if (!response.ok) {
@@ -26,7 +30,7 @@ var daemon = (function () {
 
   // stop gives the HTML of the stop the Reviewer is at.
   function stop() {
-    return fetch(body.getAttribute("data-stop-url"), { cache: "no-store" }).then(function (response) {
+    return fetch(body.getAttribute("data-stop-url") + "?page=" + page, { cache: "no-store" }).then(function (response) {
       if (response.status === 404) {
         throw new Error("dbn is no longer holding this review.");
       }
@@ -41,7 +45,7 @@ var daemon = (function () {
   // where the review's cursor moved to, on.open each time the page reaches
   // dbn, which may have missed changes, and on.lost when it loses dbn.
   function follow(on) {
-    var events = new EventSource(body.getAttribute("data-events-url"));
+    var events = new EventSource(body.getAttribute("data-events-url") + "?page=" + page);
     events.addEventListener("redraw", on.redraw);
     events.addEventListener("cursor", function (event) {
       on.cursor(JSON.parse(event.data));

@@ -29,7 +29,13 @@ type AnchorEndpoint struct {
 // Blocks, when set, says the Reviewer selected whole blocks of a Document
 // rather than rows: each end then names a row of the block at that end, and the
 // selection is every block from one to the other (#148).
+//
+// Step, when set, is the Step the run lies in, numbered from 1; unset, it is
+// the Step in view. A window writing a Comment holds still while the review
+// moves on in another window, so the Step it began on is not always the one
+// in view by the time it saves (#200).
 type AnchorTarget struct {
+	Step            int
 	Acknowledgement *int
 	ExcerptIndex    int
 	Start, End      AnchorEndpoint
@@ -84,7 +90,8 @@ type Anchor struct {
 	PreviousRound int
 }
 
-// Anchor composes an Anchor for a selection within the Step in view. Its rows
+// Anchor composes an Anchor for a selection within the Step in view, or the
+// Step the target names. Its rows
 // are taken from the Excerpt's own rendering, so an Anchor only ever quotes rows
 // the Reviewer actually saw: the contiguous run between the two endpoints or,
 // for a selection of blocks, those blocks' rows.
@@ -92,11 +99,12 @@ func (s *Session) Anchor(target AnchorTarget) (Anchor, error) {
 	if s.current == nil {
 		return Anchor{}, reject(RejectedNoRound, "there is no Round to anchor into")
 	}
-	if s.stepInView() == 0 {
-		return Anchor{}, reject(RejectedNoSuchStep, "you can only anchor within a Step, not the Overview or an intro")
+	n, err := s.anchoredStep(target)
+	if err != nil {
+		return Anchor{}, err
 	}
 
-	step := s.current.Steps[s.stepInView()-1]
+	step := s.current.Steps[n-1]
 	excerpt, in, reason, err := s.anchoredExcerpt(step, target)
 	if err != nil {
 		return Anchor{}, err
@@ -155,6 +163,22 @@ func (s *Session) Anchor(target AnchorTarget) (Anchor, error) {
 		ChangedOnDisk:         view.ChangedOnDisk,
 		PreviousRound:         s.previousRoundIn(lines),
 	}, nil
+}
+
+// anchoredStep is the number of the Step a target lies in: the one it names,
+// or the Step in view.
+func (s *Session) anchoredStep(target AnchorTarget) (int, error) {
+	if target.Step == 0 {
+		if s.stepInView() == 0 {
+			return 0, reject(RejectedNoSuchStep, "you can only anchor within a Step, not the Overview or an intro")
+		}
+		return s.stepInView(), nil
+	}
+	if target.Step < 0 || target.Step > len(s.current.Steps) {
+		return 0, reject(RejectedNoSuchStep,
+			"there is no Step %d; this Round has %d", target.Step, len(s.current.Steps))
+	}
+	return target.Step, nil
 }
 
 // quotedRow is a row an Anchor quotes, and whether it is quoted only so the

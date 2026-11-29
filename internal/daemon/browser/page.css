@@ -87,6 +87,74 @@ main {
 }
 .hint button:hover { color: var(--accent); text-decoration: underline; }
 
+/* Whatever is open in the dock above the keybar (the composer, or the choice
+   of a question to answer) takes an orange divider, which sets it apart from
+   the page under it. */
+.dock.open {
+  border-top: 3px solid var(--warn);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18);
+}
+.composer, .choice {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0.5rem 0 0.25rem;
+  font-family: var(--sans);
+  font-size: 0.875rem;
+}
+.composer-heading { margin: 0 0 0.25rem; color: var(--dim); font-family: var(--mono); font-size: 0.75rem; }
+.composer-quote {
+  margin: 0 0 0.4rem;
+  padding: 0.25rem 0.6rem;
+  max-height: 3.2em;
+  overflow: hidden;
+  border-left: 3px solid var(--comment);
+  color: var(--prose-fg);
+  font-family: var(--prose);
+  white-space: pre-wrap;
+}
+.composer-text {
+  display: block;
+  width: 100%;
+  min-height: 4.5rem;
+  resize: vertical;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 0.9375rem/1.45 var(--sans);
+}
+.composer-text:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.composer-buttons {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.composer-buttons button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.composer-buttons button.primary { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+.composer-buttons button.danger { border-color: transparent; background: transparent; color: var(--removed); }
+.composer-buttons button.danger:hover { border-color: var(--removed); }
+kbd {
+  padding: 0 0.3rem;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font: 0.6875rem var(--mono);
+}
+.choice-list { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+.choice-list li { padding: 0.125rem 0.25rem; }
+.choice-list li.chosen { background: var(--cursor-bg); }
+
 .connection {
   position: sticky;
   top: 0;

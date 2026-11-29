@@ -155,10 +155,29 @@ func answerMoves(w http.ResponseWriter, moves int) {
 }
 
 // putHeld puts on a review's view the cursor and reading aids dbn holds for it,
-// for the window polling it to follow.
+// for the window polling it to follow, and the windows with a draft open.
 func (d *Daemon) putHeld(view *ViewWire, reviewID string) {
 	place := d.places.get(reviewID)
 	view.Cursor, view.Reading, view.Moves = place.cursor, place.reading, place.moves
+	view.Drafts = d.windows.drafts(reviewID)
+}
+
+// pagedAt is where on the page of Step position a row of its pane is drawn,
+// as HeldCursorOf says of the cursor's row.
+func pagedAt(position int, line cursor.Row, source bool) CursorWire {
+	at := CursorWire{Step: position, Excerpt: -1}
+	switch {
+	case line.Ack >= 0 || line.Excerpt < 0:
+	case line.CodeLine && !fenceLine.MatchString(line.Text):
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	case line.Block > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.Block
+	case source && line.InBlock > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.InBlock
+	default:
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	}
+	return at
 }
 
 // HeldCursorOf is a cursor over the pane of Step position as dbn holds it, or
@@ -173,18 +192,7 @@ func HeldCursorOf(position int, c cursor.Cursor) (ReviewCursorWire, bool) {
 		return ReviewCursorWire{}, false
 	}
 	line := c.Current()
-	at := CursorWire{Step: position, Excerpt: -1}
-	switch {
-	case line.Ack >= 0 || line.Excerpt < 0:
-	case line.CodeLine && !fenceLine.MatchString(line.Text):
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
-	case line.Block > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.Block
-	case c.Source() && line.InBlock > 0:
-		at.Excerpt, at.Block = line.Excerpt, line.InBlock
-	default:
-		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
-	}
+	at := pagedAt(position, line, c.Source())
 	spot := SpotOf(line)
 	held := ReviewCursorWire{CursorWire: at, At: &spot}
 	if anchor, ok := c.Anchor(); ok {
