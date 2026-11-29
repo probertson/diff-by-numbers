@@ -160,3 +160,36 @@ func (d *Daemon) putHeld(view *ViewWire, reviewID string) {
 	place := d.places.get(reviewID)
 	view.Cursor, view.Reading, view.Moves = place.cursor, place.reading, place.moves
 }
+
+// HeldCursorOf is a cursor over the pane of Step position as dbn holds it, or
+// false where the Step has nowhere for it to stop. The page draws each
+// Document rendered, so in a Document the cursor is its block, even where the
+// pane shows the Document as source; in code, and on a line of a Document's
+// code block, it is the line. A code block's fence, which the page does not
+// draw, is the block. Anywhere the page does not draw, an Acknowledgement, is
+// in no Excerpt.
+func HeldCursorOf(position int, c cursor.Cursor) (ReviewCursorWire, bool) {
+	if len(c.Rows()) == 0 {
+		return ReviewCursorWire{}, false
+	}
+	line := c.Current()
+	at := CursorWire{Step: position, Excerpt: -1}
+	switch {
+	case line.Ack >= 0 || line.Excerpt < 0:
+	case line.CodeLine && !fenceLine.MatchString(line.Text):
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	case line.Block > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.Block
+	case c.Source() && line.InBlock > 0:
+		at.Excerpt, at.Block = line.Excerpt, line.InBlock
+	default:
+		at.Excerpt, at.Side, at.Line = line.Excerpt, line.Side, line.Number
+	}
+	spot := SpotOf(line)
+	held := ReviewCursorWire{CursorWire: at, At: &spot}
+	if anchor, ok := c.Anchor(); ok {
+		begun := SpotOf(anchor)
+		held.Anchor = &begun
+	}
+	return held, true
+}

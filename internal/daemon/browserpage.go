@@ -20,9 +20,10 @@ var browserAssets embed.FS
 var pageTemplates = template.Must(template.New("").ParseFS(browserAssets, "browser/*.html"))
 
 // pageStyle and pageScript are inlined into the page, so it is one request.
+// The script is how the page reaches dbn (daemon.js), then the page's own.
 var (
 	pageStyle  = template.CSS(mustAsset("browser/page.css"))
-	pageScript = template.JS(mustAsset("browser/page.js"))
+	pageScript = template.JS(mustAsset("browser/daemon.js") + "\n" + mustAsset("browser/page.js"))
 )
 
 func mustAsset(name string) string {
@@ -39,6 +40,8 @@ type pageData struct {
 	Title     string
 	StopURL   string
 	EventsURL string
+	// ActionURL is where the page asks dbn to take an action (browseract.go).
+	ActionURL string
 	// DiagramsURL is the diagrams frame, which draws the page's Mermaid
 	// diagrams (browserdiagram.go).
 	DiagramsURL string
@@ -60,15 +63,22 @@ type stopData struct {
 	// Following is the TUI's cursor being on something this stop draws, which
 	// it brightens and dims the rest around (#187).
 	Following bool
+	// Keybar is the keybar docked under the stop, and Keys the keys the page
+	// takes there, as a JSON object naming each key's action (pageKeys).
+	Keybar *keybarData
+	Keys   string
 }
 
 // pageContext is what a page is drawn with beside the view: where its
-// Documents' images are found, the screen the TUI last reported showing, and
-// where the TUI last said its cursor is (nil before it has said).
+// Documents' images are found, the screen the TUI last reported showing,
+// where the review's cursor is (nil before a window has said), and the stop's
+// keybar and the keys the page takes there, which are none at the Inbox.
 type pageContext struct {
 	images documentImages
 	screen Screen
 	cursor *CursorWire
+	keybar *keybarData
+	keys   string
 }
 
 // excerptContext is what one Excerpt is drawn with: where its Document's
@@ -229,14 +239,17 @@ func newPageData(label string, view ViewWire, ctx pageContext) pageData {
 	if label != "" {
 		title = label + " · dbn"
 	}
+	stop := newStopData(label, view, ctx)
+	stop.Keybar, stop.Keys = ctx.keybar, ctx.keys
 	return pageData{
 		Title:       title,
 		StopURL:     base + "/stop",
 		EventsURL:   base + "/events",
+		ActionURL:   base + "/action",
 		DiagramsURL: diagramsPath,
 		Style:       pageStyle,
 		Script:      pageScript,
-		Stop:        newStopData(label, view, ctx),
+		Stop:        stop,
 	}
 }
 

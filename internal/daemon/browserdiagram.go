@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// Mermaid diagrams on the Browser Renderer (#191). dbn never parses Mermaid:
+// Mermaid diagrams on the Browser App (#191). dbn never parses Mermaid:
 // the review package marks a Document's diagrams, the page holds each one's
 // source in a diagram container (renderFencedCode), and Mermaid's library,
 // embedded here and served by the daemon, draws it in the browser.

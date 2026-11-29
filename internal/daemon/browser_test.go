@@ -20,7 +20,7 @@ import (
 	"github.com/probertson/diff-by-numbers/internal/daemon"
 )
 
-// page is what the Browser Renderer serves for a review: the page a Reviewer's
+// page is what the Browser App serves for a review: the page a Reviewer's
 // browser opens.
 func page(t *testing.T, baseURL, reviewID string) string {
 	t.Helper()
@@ -144,23 +144,7 @@ func onExcerptsOfANewDocument(t *testing.T, baseURL, document string, excerpts .
 // Excerpts, each its first and last line, and moves onto it.
 func onExcerptsOfANewFile(t *testing.T, baseURL, file, content string, excerpts ...[2]int) string {
 	t.Helper()
-	root := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	os.WriteFile(filepath.Join(root, "README"), []byte("base\n"), 0o644)
-	git("init", "-q", "-b", "main")
-	git("add", ".")
-	git("commit", "-qm", "initial")
-	git("checkout", "-q", "-b", "feature")
-	os.WriteFile(filepath.Join(root, file), []byte(content), 0o644)
-	git("add", ".")
+	root := repoWithANewFile(t, file, content)
 	var shown []any
 	for _, lines := range excerpts {
 		shown = append(shown, map[string]any{
@@ -178,6 +162,29 @@ func onExcerptsOfANewFile(t *testing.T, baseURL, file, content string, excerpts 
 	})
 	httpPost(t, reviewURL(baseURL, posted.ReviewID)+"/advance")
 	return posted.ReviewID
+}
+
+// repoWithANewFile is a repository whose branch adds one file, staged.
+func repoWithANewFile(t *testing.T, file, content string) string {
+	t.Helper()
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(root, "README"), []byte("base\n"), 0o644)
+	git("init", "-q", "-b", "main")
+	git("add", ".")
+	git("commit", "-qm", "initial")
+	git("checkout", "-q", "-b", "feature")
+	os.WriteFile(filepath.Join(root, file), []byte(content), 0o644)
+	git("add", ".")
+	return root
 }
 
 func TestANewDocumentIsRenderedWithRealHeadingsEmphasisAndTables(t *testing.T) {

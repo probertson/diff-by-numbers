@@ -145,6 +145,10 @@ type Action struct {
 	Global bool
 	// Key and Label are how the keybar names the action, unless it varies.
 	Key, Label string
+	// TUIOnly marks an action only the TUI takes: setting the Review aside,
+	// opening the page and leaving dbn. The page neither offers it nor takes
+	// its key, which it leaves to the browser.
+	TUIOnly bool
 	// shown are the screens the keybar offers the action on, which when
 	// narrows further. An action shown nowhere is a key the keybar leaves
 	// out.
@@ -429,17 +433,20 @@ var Actions = []Action{
 	},
 	{
 		ID: Inbox, Keys: []string{"i"}, Screens: everywhereButNote, Global: true, Key: "i", Label: "inbox",
-		shown: append(slices.Clone(twoRows), ScreenConclusion, ScreenDone),
+		TUIOnly: true, shown: append(slices.Clone(twoRows), ScreenConclusion, ScreenDone),
 	},
 	{
 		// Labeled as an action, so it cannot be read as a third view beside
 		// "show source" and "show formatted".
 		ID: OpenPage, Keys: []string{"p"}, Screens: everywhereButNote, Global: true, Key: "p", Label: "open in browser",
-		shown: append(slices.Clone(twoRows), ScreenConclusion), when: func(c Context) bool { return c.Page },
+		TUIOnly: true, shown: append(slices.Clone(twoRows), ScreenConclusion), when: func(c Context) bool { return c.Page },
 	},
 	{
 		ID: Exit, Keys: []string{"q"}, Screens: append(slices.Clone(reviewing), ScreenConclusion, ScreenDone), Global: true,
-		Key: "q", Label: "exit", shown: append(slices.Clone(reviewing), ScreenConclusion, ScreenDone),
+		Key: "q", Label: "exit", TUIOnly: true, shown: append(slices.Clone(reviewing), ScreenConclusion, ScreenDone),
 	},
-	{ID: Interrupt, Keys: []string{"ctrl+c"}, Screens: append(slices.Clone(reviewing), ScreenConclusion, ScreenHandOffCheck, ScreenDone)},
+	{
+		ID: Interrupt, Keys: []string{"ctrl+c"}, Screens: append(slices.Clone(reviewing), ScreenConclusion, ScreenHandOffCheck, ScreenDone),
+		TUIOnly: true,
+	},
 }

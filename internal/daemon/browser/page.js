@@ -1,9 +1,11 @@
 // Follow the Reviewer: on each redraw from the review's change stream, fetch
 // the stop they are at and swap it in. Moving to another stop starts it at the
 // top; a redraw of the same one keeps the scroll position. A cursor event
-// names the place the TUI's cursor is at: brighten what is there, dim the
-// rest, and fetch nothing. dbn decides which elements are at a place, and
-// marks the cursor's itself when it draws a stop.
+// names the place the review's cursor is at: brighten what is there at once,
+// and dim the rest. dbn decides which elements are at a place, and marks the
+// cursor's itself when it draws a stop. The page acts too, by passing on the
+// keys and clicks the stop says it takes, as actions for dbn to take (below).
+// It reaches dbn only through daemon.js.
 (function () {
   var body = document.body;
   var main = document.getElementById("stop");
@@ -37,7 +39,9 @@
     }
     var top = targets[0].getBoundingClientRect().top;
     var bottom = targets[targets.length - 1].getBoundingClientRect().bottom;
-    var height = window.innerHeight;
+    // The dock covers the bottom of the window.
+    var dock = main.querySelector(".dock");
+    var height = dock !== null ? dock.getBoundingClientRect().top : window.innerHeight;
     if (targets[0] === main.querySelector("[data-place]") && top + window.scrollY < height) {
       window.scrollTo(0, 0);
       return;
@@ -385,19 +389,11 @@
 
   function redraw() {
     var seen = moves;
-    fetch(body.getAttribute("data-stop-url"), { cache: "no-store" })
-      .then(function (response) {
-        if (response.status === 404) {
-          throw new Error("dbn is no longer holding this review.");
-        }
-        if (!response.ok) {
-          throw new Error("dbn answered " + response.status + ".");
-        }
-        return response.text();
-      })
+    daemon.stop()
       .then(function (html) {
         var was = keyOf(main);
         main.innerHTML = html;
+        showStatus();
         showWrap();
         markComments();
         if (keyOf(main) !== was) {
@@ -432,17 +428,131 @@
   // its source, an image loading, the window being resized.
   new ResizeObserver(markComments).observe(main);
 
-  var events = new EventSource(body.getAttribute("data-events-url"));
-  events.addEventListener("redraw", redraw);
-  events.addEventListener("cursor", function (event) {
-    cursor = JSON.parse(event.data);
-    moves++;
-    showCursor(cursor.place);
+  // Acting. The page takes from the browser only the keys the stop says it
+  // takes (data-keys), each naming an action from the shared list, and only
+  // outside a text box; every other key, and every key with cmd, is left to
+  // the browser. dbn takes the action, and the page follows what it did from
+  // the change stream, as any window does. A click on the content does
+  // nothing, so a drag is only ever the browser's text selection; a click on
+  // a keybar hint takes its action.
+  var status = ""; // what dbn last said of an action, kept over a redraw
+
+  function showStatus() {
+    all("[data-status]").forEach(function (line) {
+      line.textContent = status;
+      line.hidden = status === "";
+    });
+  }
+
+  // keyName is a key press as the shared list names keys: "j", "R", "up",
+  // "shift+down", "enter", "esc", " ". A letter's case says whether shift was
+  // held; any other key is named with it.
+  var named = {
+    ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+    Enter: "enter", Escape: "esc", Tab: "tab",
+  };
+  function keyName(event) {
+    var name = named[event.key] !== undefined ? named[event.key] : event.key.length === 1 ? event.key : "";
+    if (name === "" || event.metaKey || event.isComposing) {
+      return "";
+    }
+    if (event.shiftKey && event.key.length !== 1) {
+      name = "shift+" + name;
+    }
+    if (event.altKey) {
+      name = "alt+" + name;
+    }
+    if (event.ctrlKey) {
+      name = "ctrl+" + name;
+    }
+    return name;
+  }
+
+  function inTextBox(target) {
+    return target instanceof Element &&
+      (target.closest("input, textarea, select, [contenteditable]") !== null);
+  }
+
+  function keysTaken() {
+    var stop = main.querySelector(".stop");
+    var keys = stop !== null ? stop.getAttribute("data-keys") : null;
+    return keys !== null ? JSON.parse(keys) : {};
+  }
+
+  // Actions are taken one at a time, in the order they were pressed: a
+  // selection begun with space and grown with shift+down must reach dbn in
+  // that order, however quickly the keys came.
+  var acting = Promise.resolve();
+
+  function act(action, key) {
+    acting = acting
+      .then(function () {
+        return daemon.act(action, key);
+      })
+      .then(function (acted) {
+        status = acted.status !== undefined ? acted.status : "";
+        showStatus();
+        if (acted.copy !== undefined && acted.copy !== "") {
+          return navigator.clipboard.writeText(acted.copy).catch(function () {
+            status = "the browser would not let dbn copy the Anchor";
+            showStatus();
+          });
+        }
+      })
+      .catch(function (error) {
+        status = error.message;
+        showStatus();
+      });
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented || inTextBox(event.target)) {
+      return;
+    }
+    var key = keyName(event);
+    var action = keysTaken()[key];
+    if (action === undefined) {
+      return;
+    }
+    event.preventDefault();
+    act(action, key);
   });
-  // Opening again after losing dbn may have missed moves, so read what is
-  // current.
-  events.addEventListener("open", redraw);
-  events.addEventListener("error", function () {
-    say("Lost dbn. Reconnecting…");
+  // A key the page takes does nothing of the browser's either when its
+  // character is typed, as space would scroll.
+  document.addEventListener("keypress", function (event) {
+    if (!inTextBox(event.target) && keysTaken()[keyName(event)] !== undefined) {
+      event.preventDefault();
+    }
+  });
+
+  main.addEventListener("click", function (event) {
+    var hint = event.target instanceof Element ? event.target.closest("[data-action]") : null;
+    if (hint !== null) {
+      act(hint.getAttribute("data-action"), hint.getAttribute("data-action-key"));
+    }
+  });
+  // A hint takes no focus, which would take space and enter from the page.
+  main.addEventListener("mousedown", function (event) {
+    if (event.target instanceof Element && event.target.closest("[data-action]") !== null) {
+      event.preventDefault();
+    }
+  });
+
+  daemon.follow({
+    redraw: redraw,
+    // The cursor moved: brightened at once, and the stop fetched again for
+    // the keybar, which offers what can be done where it is now.
+    cursor: function (moved) {
+      cursor = moved;
+      moves++;
+      showCursor(cursor.place);
+      redraw();
+    },
+    // Opening again after losing dbn may have missed moves, so read what is
+    // current.
+    open: redraw,
+    lost: function () {
+      say("Lost dbn. Reconnecting…");
+    },
   });
 })();

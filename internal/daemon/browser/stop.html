@@ -1,9 +1,20 @@
 {{define "stop" -}}
-<div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}">
+<div class="stop{{if .Following}} following{{end}}" data-key="{{.Key}}"{{if .Keys}} data-keys="{{.Keys}}"{{end}}>
 {{- if .Step}}{{template "step" .Step}}{{else if .Intro}}{{template "intro" .Intro}}{{else if .Overview}}{{template "overview" .Overview}}{{else}}
 <p class="notice">{{.Notice}}</p>
 {{- end}}
+{{- with .Keybar}}
+<footer class="dock">
+<p class="status" data-status hidden></p>
+<div class="keybar-row own">{{range .Own}}{{template "hint" .}}{{end}}</div>
+<div class="keybar-row persistent">{{range .Persistent}}{{template "hint" .}}{{end}}</div>
+</footer>
+{{- end}}
 </div>
+{{- end}}
+
+{{define "hint" -}}
+<span class="hint">{{range $i, $part := .Parts}}{{if $i}}/{{end}}{{if $part.Action}}<button type="button" tabindex="-1" data-action="{{$part.Action}}" data-action-key="{{$part.Key}}">{{$part.Text}}</button>{{else}}{{$part.Text}}{{end}}{{end}}{{if .Label}} {{.Label}}{{end}}</span>
 {{- end}}
 
 {{define "intro" -}}

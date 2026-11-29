@@ -154,6 +154,28 @@ func LineRange(first, last int) string {
 	return fmt.Sprintf("%d–%d", first, last)
 }
 
+// OneExcerpt is what a surface says when a selection would reach past the
+// Excerpt it began in, where no Comment can be raised.
+const OneExcerpt = "Selection can only apply to lines in one Excerpt"
+
+// Copied is what a surface says once a selection's Anchor is copied: counted
+// in what the Reviewer selected, blocks of a formatted Document, whose source
+// lines they never saw counted, or else lines.
+func Copied(rows, blocks int) string {
+	selected := counted(rows, "line")
+	if blocks > 0 {
+		selected = counted(blocks, "block")
+	}
+	return fmt.Sprintf("copied Anchor for %s — paste it into your agent chat", selected)
+}
+
+func counted(n int, noun string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
 // Outcome is one heading a Revision Round's Overview sorts the previous
 // round's Comments or Agent Questions under, by the status the agent gave each,
 // and the mark each item under it carries.

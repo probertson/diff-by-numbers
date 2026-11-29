@@ -172,7 +172,7 @@ func kindOf(n ast.Node) (BlockKind, int) {
 }
 
 // diagramOf reports whether a node is a fenced code block whose info string
-// names Mermaid, which the Browser Renderer draws (#191), and the
+// names Mermaid, which the Browser App draws (#191), and the
 // Mermaid source it holds. dbn reads no further: what the diagram says is
 // Mermaid's to parse.
 func diagramOf(n ast.Node, source []byte) (string, bool) {
