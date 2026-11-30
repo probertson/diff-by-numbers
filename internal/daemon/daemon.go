@@ -882,15 +882,23 @@ func (d *Daemon) postRound(_ context.Context, _ *mcp.CallToolRequest, in wireRou
 		return nil, postResult{}, err
 	}
 	// A Revision Round or a Replacement puts a new Round under every window
-	// open on the review. The cursor and reading aids held were over the Round
-	// it replaces, whose Steps it numbers afresh, so none of them is held over,
-	// nor a screen every window showed over it. Letting go of any of them is
-	// a move, so a window on that screen hears of it and leaves it too.
+	// open on the review. The cursor and the Acknowledgements expanded were
+	// over the Round it replaces, whose Steps (and so whose Acknowledgements)
+	// it numbers afresh, so neither is held over, nor a screen every window
+	// showed over it. The source view holds for the whole review, so every
+	// window keeps it. Letting go of any of them is a move, so a window on
+	// that screen hears of it and leaves it too.
 	d.places.update(session.ReviewID(), func(place *pagePlace) {
-		if place.cursor == nil && place.reading == nil && !place.screen.shared() {
+		expanded := place.reading != nil && len(place.reading.Expanded) > 0
+		if place.cursor == nil && !expanded && !place.screen.shared() {
 			return
 		}
-		place.cursor, place.reading = nil, nil
+		place.cursor = nil
+		if expanded {
+			kept := *place.reading
+			kept.Expanded = nil
+			place.reading = &kept
+		}
 		if place.screen.shared() {
 			place.screen, place.list = ScreenReview, nil
 		}

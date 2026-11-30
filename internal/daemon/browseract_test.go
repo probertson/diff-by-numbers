@@ -299,7 +299,7 @@ func TestAnActionTooLargeToReadIsRefused(t *testing.T) {
 	}
 }
 
-func TestANewRoundLetsGoOfTheCursorAndReadingAidsHeld(t *testing.T) {
+func TestANewRoundKeepsTheSourceViewButLetsGoOfTheCursorAndExpansionsHeld(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()
 	root := editedRepo(t)
@@ -317,13 +317,16 @@ func TestANewRoundLetsGoOfTheCursorAndReadingAidsHeld(t *testing.T) {
 	posted := postRound(t, server.URL, round)
 	httpPost(t, reviewURL(server.URL, posted.ReviewID)+"/advance")
 	report(t, server.URL, posted.ReviewID, "/cursor", onNewLine(3))
-	report(t, server.URL, posted.ReviewID, "/reading", daemon.ReadingWire{Step: 1, Source: true})
+	report(t, server.URL, posted.ReviewID, "/reading", daemon.ReadingWire{Step: 1, Expanded: []int{0}, Source: true})
 	round["replaces"] = posted.ReviewID
 
 	postRound(t, server.URL, round)
 
 	view := polledView(t, server.URL, posted.ReviewID)
-	if view.Cursor != nil || view.Reading != nil {
-		t.Errorf("expected the new Round to start with no cursor or reading aids held, got %+v and %+v", view.Cursor, view.Reading)
+	if view.Cursor != nil {
+		t.Errorf("expected the new Round to start with no cursor held, got %+v", view.Cursor)
+	}
+	if view.Reading == nil || !view.Reading.Source || len(view.Reading.Expanded) != 0 {
+		t.Errorf("expected the new Round to keep the source view and no Acknowledgement expanded, got %+v", view.Reading)
 	}
 }
