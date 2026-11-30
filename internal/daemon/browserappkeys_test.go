@@ -136,6 +136,18 @@ func TestWWrapsThePagesCodeLinesAndChangesNothingOfTheReview(t *testing.T) {
 	}
 }
 
+func TestTheWrapSwitchLeavesTheKeysToThePageWhileItHasFocus(t *testing.T) {
+	server, reviewID, ctx := onALongFile(t)
+	eval[bool](t, ctx, `(document.querySelector("[data-wrap-lines]").focus(), true)`)
+
+	do(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "))
+
+	eventually(t, server.URL, reviewID, onLine(2, 2))
+	if wrapped := eval[bool](t, ctx, `document.body.classList.contains("wrap-lines")`); wrapped {
+		t.Error("expected space to be the page's, not the switch's")
+	}
+}
+
 func TestThePageFollowsAMoveTheTUIReports(t *testing.T) {
 	server, reviewID, ctx := onALongFile(t)
 	moved := daemon.ReviewCursorWire{

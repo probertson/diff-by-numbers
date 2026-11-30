@@ -502,9 +502,12 @@
     return name;
   }
 
+  // inTextBox reports whether a key goes to something typed in. A switch,
+  // as the wrap toggle is, takes no typing, so the keys stay the page's
+  // while it has focus.
   function inTextBox(target) {
     return target instanceof Element &&
-      (target.closest("input, textarea, select, [contenteditable]") !== null);
+      (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable]') !== null);
   }
 
   function keysTaken() {
