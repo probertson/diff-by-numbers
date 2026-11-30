@@ -402,6 +402,10 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 	if place.cursor != nil {
 		ctx.lit = []string{place.cursor.place()}
 	}
+	// A selection is lit whole, as the TUI draws it.
+	if onStep && held.Selecting() {
+		ctx.lit = litPlaces(view.Position, held)
+	}
 	screen, ok := screenOf(view, place.screen)
 	if !ok {
 		return newPageData(label, page, view, ctx)

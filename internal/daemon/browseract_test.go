@@ -350,3 +350,20 @@ func TestThePagesCursorPassesOverACodeBlocksFences(t *testing.T) {
 		t.Errorf("expected the next move to leave the block for the paragraph on line 7, got %+v", *after)
 	}
 }
+
+// A selection is drawn on the page, every row of it, as the TUI draws it: not
+// only the row the cursor rests on.
+func TestThePageMarksEveryRowOfASelection(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+
+	pageActs(t, server.URL, reviewID, present.Down, present.ExtendDown)
+	out := stop(t, server.URL, reviewID)
+
+	for _, row := range []string{`data-side="old" data-line="2"`, `data-side="new" data-line="2"`} {
+		if tag := openingTag(out, row); !isTheCursors(tag) {
+			t.Errorf("expected the selected row %s marked, got %q", row, tag)
+		}
+	}
+}
