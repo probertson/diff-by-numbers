@@ -165,6 +165,25 @@ func TestEveryRefusalSaysWhyInOneShortLine(t *testing.T) {
 	}
 }
 
+func TestARouteThatOnlyReadsRefusesARequestToAnotherHost(t *testing.T) {
+	server, reviewID, _ := guarded(t)
+	_, port, _ := strings.Cut(strings.TrimPrefix(server.URL, "http://"), ":")
+
+	for _, path := range []string{daemon.PagePath(reviewID), "/reviews/" + reviewID + "/view"} {
+		request, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatalf("build GET %s: %v", path, err)
+		}
+		request.Host = "rebound.example:" + port
+
+		status := statusOf(t, request)
+
+		if status != http.StatusForbidden {
+			t.Errorf("GET %s: expected a request to another host refused, got %d", path, status)
+		}
+	}
+}
+
 func TestARouteThatOnlyReadsStillAnswersACrossSiteRequest(t *testing.T) {
 	server, reviewID, _ := guarded(t)
 	request, err := http.NewRequest(http.MethodGet, reviewURL(server.URL, reviewID)+"/view", nil)

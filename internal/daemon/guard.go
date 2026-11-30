@@ -38,27 +38,31 @@ func (r *routes) changing() []string {
 	return changing
 }
 
-// guard refuses a request that could change something unless it is the
-// Reviewer's own: one sent from another website (the cross-origin check /mcp
-// has always had), or to a host other than the loopback, which is what a page
-// reaching dbn through a rebound domain sends. A TUI sends neither a browser's
-// headers nor a Host but the loopback's, so it is let through; so is every
-// GET, which only reads. It sits in front of every route, so a route added
-// later is guarded as soon as it is reached by anything but a GET. Either
-// refusal says why in one line, which the page shows in its status line.
+// guard refuses a request to a host other than the loopback, which is what a
+// page reaching dbn through a rebound domain sends, whether it would change
+// something or only read what dbn holds; and a request that could change
+// something sent from another website (the cross-origin check /mcp has always
+// had). A TUI sends neither a browser's headers nor a Host but the loopback's,
+// so it is let through; so is every GET to the loopback, which only reads. It
+// sits in front of every route, so a route added later is guarded as soon as
+// it is reached. Each refusal says why in one line, which the page shows in
+// its status line.
 func guard(next http.Handler) http.Handler {
 	protection := http.NewCrossOriginProtection()
 	protection.SetDenyHandler(http.HandlerFunc(refuse))
 	return protection.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if changes(r.Method) && !toLoopback(r) {
+		switch {
+		case toLoopback(r):
+			next.ServeHTTP(w, r)
+		case changes(r.Method):
 			refuse(w, r)
-			return
+		default:
+			http.Error(w, "dbn answers only at localhost", http.StatusForbidden)
 		}
-		next.ServeHTTP(w, r)
 	}))
 }
 
-// refuse answers a request guard refuses.
+// refuse answers a request that could change something which guard refuses.
 func refuse(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "dbn takes changes only from its own page", http.StatusForbidden)
 }
