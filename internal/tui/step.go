@@ -761,7 +761,7 @@ func (in paneInputs) rows(wrapCap int) []paneRow {
 			}
 		}
 
-		if line.Kind.PassedOver() {
+		if line.Kind == cursor.Note || line.Kind == cursor.Signpost {
 			hint(line)
 			note := line.Text
 			if line.Kind == cursor.Note {

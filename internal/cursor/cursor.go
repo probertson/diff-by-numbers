@@ -58,6 +58,13 @@ type Block struct {
 	Code, Diagram bool
 }
 
+// isFence reports whether a line of a code block is one of its fences: three
+// or more backticks or tildes, inside any block quote the block is in.
+func isFence(text string) bool {
+	text = strings.TrimLeft(text, " \t>")
+	return strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~")
+}
+
 // codeBlock reports whether block b of a Document Excerpt is a code block read
 // as code: any but a diagram.
 func (e Excerpt) codeBlock(b int) bool {
@@ -87,12 +94,16 @@ const (
 	// instead. Like a note it is drawn but is not code: the cursor passes over
 	// it, and nothing can be selected, copied or commented from it.
 	Signpost
+	// Fence is a fence of a Document's code block, read a line at a time: it
+	// is drawn as a line of the block, but it is markup rather than code, so
+	// the cursor passes over it.
+	Fence
 )
 
 // PassedOver reports whether the cursor skips a row rather than resting on it.
-// Both kinds are drawn — nothing goes unseen — but neither is a place in the
+// Each such kind is drawn — nothing goes unseen — but none is a place in the
 // code, so stopping on one would offer the Reviewer actions it cannot perform.
-func (k Kind) PassedOver() bool { return k == Note || k == Signpost }
+func (k Kind) PassedOver() bool { return k == Note || k == Signpost || k == Fence }
 
 // Row is one row of a Step's pane the cursor knows about: a code line, an
 // Acknowledgement's stop, or a note in an expansion. Ack is the Acknowledgement
@@ -226,16 +237,18 @@ func New(step Step, expanded map[int][]Excerpt, source bool) Cursor {
 // A block's rows are one stop even where they are not together: the lines an
 // edit replaced are drawn above the lines that replaced them, and a block an
 // edit removed outright may sit between the two. A code block, other than a
-// diagram, is code, so it stops on each of its lines (CodeLine).
+// diagram, is code, so it stops on each of its lines (CodeLine), though not on
+// its fences, which are markup rather than code.
 func stopsIn(excerpt Excerpt, ack, ei int, source bool) []Row {
 	var stops []Row
 	stopOf := map[int]int{}     // by block
 	hinted := map[int]bool{}    // diagram blocks already headed, shown as source
 	replaced := map[int][]int{} // a code block's replaced rows, not yet given a line's stop
-	// A code block none of whose own lines is shown is one stop, as any block is.
+	// A code block none of whose own lines of code is shown is one stop, as any
+	// block is.
 	byLine := map[int]bool{}
 	for _, line := range excerpt.Lines {
-		if excerpt.codeBlock(line.Block) && !line.Signpost && line.Side == excerpt.Blocks[line.Block-1].Side {
+		if excerpt.codeBlock(line.Block) && !line.Signpost && line.Side == excerpt.Blocks[line.Block-1].Side && !isFence(line.Text) {
 			byLine[line.Block] = true
 		}
 	}
@@ -263,6 +276,15 @@ func stopsIn(excerpt Excerpt, ack, ei int, source bool) []Row {
 			// whose stop they join.
 			if line.Side != block.Side {
 				replaced[line.Block] = append(replaced[line.Block], i)
+				continue
+			}
+			// A fence is drawn as a line of the block, but the cursor passes
+			// over it.
+			if isFence(line.Text) {
+				fence := rowFor(line, ack, ei)
+				fence.Kind, fence.Block, fence.CodeLine, fence.LastRow, fence.Path = Fence, line.Block, true, last, block.Path
+				fence.Rows = []int{i}
+				stops = append(stops, fence)
 				continue
 			}
 			stop := rowFor(line, ack, ei)

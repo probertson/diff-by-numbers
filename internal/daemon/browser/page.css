@@ -400,6 +400,12 @@ h2 { font-size: 1rem; }
 .document pre .code-line { display: block; min-height: 1lh; }
 .stop .excerpt .row, .stop .excerpt .document :is([data-block], [data-place]) { transition: opacity 120ms ease-out; }
 .row.cursor, .document .cursor { background: var(--cursor-bg); }
+/* A code block is drawn on the panel color, which the cursor's own color
+   barely differs from, so the cursor's line in one is marked more strongly. */
+.document pre .code-line.cursor {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  box-shadow: inset 3px 0 var(--accent);
+}
 /* An Acknowledgement's stop is its heading, lit as a row is. */
 .acknowledgement .file-header.cursor { background: var(--cursor-bg); }
 

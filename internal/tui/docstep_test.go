@@ -329,41 +329,60 @@ func pantryNotes() *daemon.StepWire {
 }
 
 // A code block is read as code is, a line at a time, so the cursor stops on
-// each of its lines, fences too, rather than on the block whole.
+// each of its lines rather than on the block whole. Its fences are markup, not
+// code, so the cursor passes over them.
 func TestTheCursorMovesThroughACodeBlockLineByLine(t *testing.T) {
 	m := stepModel(t, pantryNotes())
 
 	var visited []string
-	for range 5 {
+	for range 4 {
 		visited = append(visited, ansi.Strip(lineWith(t, drawnStep(m), "▸")))
 		m = press(m, "down")
 	}
 
-	for i, want := range []string{"An empty jar", "```text", "Sugar: empty", "Flour: half", "```"} {
+	for i, want := range []string{"An empty jar", "Sugar: empty", "Flour: half", "Flour: half"} {
 		if !strings.Contains(visited[i], want) {
 			t.Errorf("stop %d: expected the cursor on %q, got %q", i+1, want, visited[i])
 		}
 	}
-	if strings.Contains(visited[2], "Flour") {
-		t.Errorf("expected the cursor on one line of the block, got %q", visited[2])
+	if strings.Contains(visited[1], "Flour") {
+		t.Errorf("expected the cursor on one line of the block, got %q", visited[1])
+	}
+}
+
+// A code block with nothing between its fences has no line to stop on, so it
+// is one stop, as any other block is.
+func TestAnEmptyCodeBlockIsOneStop(t *testing.T) {
+	step := documentStep(documentExcerpt("docs/pantry.md",
+		para("An empty jar gets a label:"),
+		docBlock{kind: "code", text: []string{"```text", "```"}},
+		para("After it."),
+	))
+	m := stepModel(t, step)
+
+	m = press(m, "down")
+	onBlock := ansi.Strip(lineWith(t, drawnStep(m), "▸"))
+	m = press(m, "down")
+	after := ansi.Strip(lineWith(t, drawnStep(m), "▸"))
+
+	if !strings.Contains(onBlock, "```text") {
+		t.Errorf("expected the cursor on the empty block, got %q", onBlock)
+	}
+	if !strings.Contains(after, "After it.") {
+		t.Errorf("expected one stop on the empty block, then the next block, got %q", after)
 	}
 }
 
 // The page draws each line of a code block, so the cursor on one is followed
-// as that line; on a fence, which the page does not draw, as the block.
-func TestALineOfACodeBlockReportsTheLineAndAFenceTheBlock(t *testing.T) {
+// as that line, from the block's first line of code.
+func TestALineOfACodeBlockReportsTheLine(t *testing.T) {
 	m, reports := followedModel(t, pantryNotes())
 
-	m = press(m, "down")
-	onFence := reports.last(t)
 	press(m, "down")
 	onLine := reports.last(t)
 
-	if want := (daemon.CursorWire{Step: 1, Excerpt: 0, Block: 2}); onFence != want {
-		t.Errorf("expected the cursor on a fence reported as %+v, got %+v", want, onFence)
-	}
 	if want := (daemon.CursorWire{Step: 1, Excerpt: 0, Side: "new", Line: 4}); onLine != want {
-		t.Errorf("expected the cursor on a line of code reported as %+v, got %+v", want, onLine)
+		t.Errorf("expected the cursor on the first line of code reported as %+v, got %+v", want, onLine)
 	}
 }
 
@@ -388,7 +407,7 @@ func TestADiagramBlockIsStillOneStop(t *testing.T) {
 func TestCommentingOnLinesOfACodeBlockAsksForThoseLines(t *testing.T) {
 	m := stepModel(t, pantryNotes())
 	asked := anchorServer(t, &m, "Re: docs/pantry.md — after 4-5")
-	m = press(press(press(press(m, "down"), "down"), "v"), "down")
+	m = press(press(press(m, "down"), "v"), "down")
 
 	press(m, "c")
 

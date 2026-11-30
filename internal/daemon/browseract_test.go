@@ -330,3 +330,23 @@ func TestANewRoundKeepsTheSourceViewButLetsGoOfTheCursorAndExpansionsHeld(t *tes
 		t.Errorf("expected the new Round to keep the source view and no Acknowledgement expanded, got %+v", view.Reading)
 	}
 }
+
+// A code block's fences are markup, not code, so the page's cursor passes
+// over them as the TUI's does: a block of one line of code is one stop.
+func TestThePagesCursorPassesOverACodeBlocksFences(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onANewDocument(t, server.URL, "Start the proxy:\n\n```bash\nproxy --port 5470\n```\n\nIt can drop.\n")
+
+	pageActs(t, server.URL, reviewID, present.Down)
+	onCode, _ := heldAt(t, server.URL, reviewID)
+	pageActs(t, server.URL, reviewID, present.Down)
+	after, _ := heldAt(t, server.URL, reviewID)
+
+	if *onCode != codeAt("new", 4) {
+		t.Errorf("expected one move down to rest on the block's line of code, new line 4, got %+v", *onCode)
+	}
+	if after.Line != 7 {
+		t.Errorf("expected the next move to leave the block for the paragraph on line 7, got %+v", *after)
+	}
+}

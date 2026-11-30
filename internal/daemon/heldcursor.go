@@ -65,7 +65,7 @@ type SpotWire struct {
 
 // spotKinds names each kind of row on the wire.
 var spotKinds = map[cursor.Kind]string{
-	cursor.Code: "code", cursor.Stop: "stop", cursor.Note: "note", cursor.Signpost: "signpost",
+	cursor.Code: "code", cursor.Stop: "stop", cursor.Note: "note", cursor.Signpost: "signpost", cursor.Fence: "fence",
 }
 
 // SpotOf names a row of a Step's pane.
