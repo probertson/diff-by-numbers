@@ -97,6 +97,39 @@ func TestThePageEditsAndDeletesTheCommentAtTheCursor(t *testing.T) {
 	}
 }
 
+func TestSavingAnEditEndsTheSelection(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-first")
+	pageActs(t, server.URL, reviewID, present.Select)
+	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
+
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-second")
+
+	if _, anchor := heldAt(t, server.URL, reviewID); anchor != nil {
+		t.Errorf("expected the selection ended once the edit is saved, got one begun at %+v", anchor)
+	}
+}
+
+func TestSavingAnAnswerEndsTheSelection(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	posted := postRound(t, server.URL, askingOnStep1(featureRepo(t), "QUESTION-the-one"))
+	httpPost(t, reviewURL(server.URL, posted.ReviewID)+"/advance")
+	page := openPage(t, server.URL, posted.ReviewID)
+	pageActs(t, server.URL, posted.ReviewID, present.Select)
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Save, "ANSWER-the-one")
+
+	if _, anchor := heldAt(t, server.URL, posted.ReviewID); anchor != nil {
+		t.Errorf("expected the selection ended once the Answer is saved, got one begun at %+v", anchor)
+	}
+}
+
 func TestCancellingTheComposerSavesNothing(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()

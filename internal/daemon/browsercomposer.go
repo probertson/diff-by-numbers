@@ -103,8 +103,8 @@ type confirmation struct {
 // composer is what a page's composer is open for: a new Comment on an Anchor,
 // an edit of a Comment, a re-raise of a previous round's Comment, or an Answer
 // to an Agent Question; the line that names its place, what it quotes and the
-// text it opens with; and the places on the page it is anchored to, which stay
-// lit while the page holds still.
+// text it opens with; the places on the page it is anchored to, which stay
+// lit while the page holds still; and the stop it was opened at, by position.
 type composer struct {
 	request  anchorRequest
 	comment  int
@@ -114,6 +114,7 @@ type composer struct {
 	quote    string
 	text     string
 	places   []string
+	position int
 }
 
 // questionChoice is a page choosing which of the Agent Questions at a stop to
@@ -280,6 +281,10 @@ func (d *Daemon) reportDraft(session *review.Session, w http.ResponseWriter, r *
 // openComposer opens a page's composer, which every window hears of, as
 // they would of a draft opened in a TUI.
 func (d *Daemon) openComposer(session *review.Session, page string, opened *composer) ActedWire {
+	_ = d.locked(func() error {
+		opened.position = session.View().Position
+		return nil
+	})
 	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer, held.choosing, held.reRaising = opened, nil, nil })
 	d.changed(session.ReviewID())
 	return ActedWire{Draft: true}
@@ -704,7 +709,6 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 		return ActedWire{}, err
 	}
 	var acted ActedWire
-	raised := false
 	err = d.locked(func() error {
 		cleared := strings.TrimSpace(action.Text) == ""
 		switch {
@@ -740,7 +744,7 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 			if _, err := session.RaiseComment(open.request.target(), action.Text); err != nil {
 				return err
 			}
-			acted.Status, raised = "Comment added", true
+			acted.Status = "Comment added"
 		}
 		return nil
 	})
@@ -748,16 +752,14 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 		return ActedWire{Draft: true}, err
 	}
 	d.closeComposer(session, action.Page)
-	if raised {
-		// The selection commented on is done with, as in the TUI, where it is
-		// still there to end.
-		err = d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
-			if toViewWire(session.View()).Position == open.request.Step {
-				c.ClearSelection()
-			}
-			return nil
-		})
-	}
+	// Whatever was saved, the selection is done with, as in the TUI's
+	// saveNote, where it is still there to end.
+	err = d.moveCursor(session, func(c *cursor.Cursor, session *review.Session) error {
+		if session.View().Position == open.position {
+			c.ClearSelection()
+		}
+		return nil
+	})
 	return acted, err
 }
 
