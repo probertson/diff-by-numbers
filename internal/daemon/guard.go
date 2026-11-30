@@ -83,8 +83,8 @@ func toLoopback(r *http.Request) bool {
 }
 
 // changes reports whether a request by method may change something. A route
-// that changes a Review is never reached by a GET, so a GET is left to answer
-// as it always has.
+// that changes a Review is never reached by a GET, so a GET to the loopback
+// is left to answer as it always has.
 func changes(method string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
