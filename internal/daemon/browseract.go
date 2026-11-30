@@ -203,17 +203,17 @@ func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *
 }
 
 // pageScreen is which of present's screens a page shows for a review, or
-// false at the Inbox, where it shows none: a note being written while its
-// composer is open, a y/n while it asks one, the choice of a question or of a
-// resolution to re-raise while it is choosing one, and otherwise the screen
-// every window shows.
+// false at the Inbox, where it shows none: a y/n while it asks one, over its
+// composer too, a note being written while its composer is open, the choice
+// of a question or of a resolution to re-raise while it is choosing one, and
+// otherwise the screen every window shows.
 func (d *Daemon) pageScreen(session *review.Session, page string) (present.Screen, bool) {
 	if held, ok := d.windows.page(session.ReviewID(), page); ok {
 		switch {
-		case held.composer != nil:
-			return present.ScreenNote, true
 		case held.confirming != nil:
 			return present.ScreenConfirm, true
+		case held.composer != nil:
+			return present.ScreenNote, true
 		}
 	}
 	if _, _, ok := d.choice(session, page); ok {

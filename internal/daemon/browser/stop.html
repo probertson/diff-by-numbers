@@ -26,11 +26,15 @@
 <section class="composer">
 <p class="composer-heading">{{.Heading}}</p>
 <blockquote class="composer-quote">{{.Quote}}</blockquote>
+{{- if .Asking}}
+<textarea class="composer-text" rows="4" disabled>{{.Text}}</textarea>
+{{- else}}
 <textarea class="composer-text" data-composer rows="4" placeholder="{{if .Answer}}Your Answer: a decision, or &quot;your call&quot;{{else}}What should change here?{{end}}">{{.Text}}</textarea>
 <div class="composer-buttons">
 <span>{{if .Deletes}}<button type="button" class="danger" tabindex="-1" data-action="delete">Delete Comment</button>{{end}}</span>
 <span><button type="button" tabindex="-1" data-action="cancel">Cancel <kbd>esc</kbd></button> <button type="button" class="primary" tabindex="-1" data-action="save">Save <kbd>⌘/ctrl+enter</kbd></button></span>
 </div>
+{{- end}}
 </section>
 {{- end}}
 

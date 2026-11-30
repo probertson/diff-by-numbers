@@ -443,11 +443,15 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 			ctx.commentPlaces = commentPlaces(view.Position, held)
 		}
 	}
-	// A y/n takes over the keybar, over the choice or the list it asks of.
-	if asked := window.confirming; asked != nil && window.composer == nil {
+	// A y/n takes over the keybar, over the composer, the choice or the list
+	// it asks of.
+	if asked := window.confirming; asked != nil {
 		actions := actionContext(view, present.ScreenConfirm, held, onStep, commentHere)
 		ctx.keybar, ctx.keys = newKeybarData(actions), pageKeys(actions)
 		ctx.keybar.Prompt = asked.prompt
+		if ctx.composer != nil {
+			ctx.composer.Asking = true
+		}
 	}
 	return newPageData(label, page, view, ctx)
 }

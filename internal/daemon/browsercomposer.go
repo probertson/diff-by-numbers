@@ -629,8 +629,9 @@ func (d *Daemon) ask(session *review.Session, page string, asked confirmation) {
 }
 
 // confirm withdraws what the page's y/n asked about, answered y: the Comment
-// on the list, whose cursor moves up onto the one before it as the TUI's
-// does, or the carried-over question, leaving the choice of question.
+// its composer is editing, which closes it; the Comment on the list, whose
+// cursor moves up onto the one before it as the TUI's does; or the
+// carried-over question, leaving the choice of question.
 func confirm(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	held, _ := d.windows.page(session.ReviewID(), action.Page)
 	asked := held.confirming
@@ -638,6 +639,14 @@ func confirm(d *Daemon, session *review.Session, action ActionWire) (ActedWire, 
 		return ActedWire{}, nil
 	}
 	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) { held.confirming = nil })
+	if held.composer != nil {
+		if err := d.locked(func() error { return session.WithdrawComment(asked.comment) }); err != nil {
+			d.changed(session.ReviewID())
+			return ActedWire{}, err
+		}
+		d.closeComposer(session, action.Page)
+		return ActedWire{Status: "Comment deleted"}, nil
+	}
 	if asked.question > 0 {
 		if err := d.locked(func() error { return session.WithdrawQuestion(asked.question) }); err != nil {
 			d.changed(session.ReviewID())
@@ -763,8 +772,10 @@ func saveDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire
 	return acted, err
 }
 
-// deleteDraft withdraws the Comment the page's composer is editing, and closes
-// it.
+// deleteDraft asks whether to delete the Comment the page's composer is
+// editing, as the TUI asks; answered y, confirm deletes it. dbn keeps what
+// the page sends as typed, which the composer opens with again if the y/n is
+// answered n, so the page need not hold still while it asks.
 func deleteDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	open, err := d.composerOf(session, action.Page)
 	if err != nil {
@@ -773,11 +784,13 @@ func deleteDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 	if open.comment == 0 {
 		return ActedWire{Draft: true, Status: "a new Comment has nothing to delete"}, nil
 	}
-	if err := d.locked(func() error { return session.WithdrawComment(open.comment) }); err != nil {
-		return ActedWire{Draft: true}, err
-	}
-	d.closeComposer(session, action.Page)
-	return ActedWire{Status: "Comment deleted"}, nil
+	d.windows.changePage(session.ReviewID(), action.Page, func(held *window) {
+		if held.composer != nil {
+			held.composer.text = action.Text
+		}
+	})
+	d.ask(session, action.Page, confirmation{prompt: present.DeleteCommentPrompt, comment: open.comment})
+	return ActedWire{}, nil
 }
 
 // cancelDraft closes the page's composer, saving nothing.
@@ -793,8 +806,9 @@ func cancelDraft(d *Daemon, session *review.Session, action ActionWire) (ActedWi
 type composerData struct {
 	Heading, Quote, Text string
 	// Answer is whether it is open on an Answer, and Deletes whether on a
-	// Comment raised already, which can be deleted.
-	Answer, Deletes bool
+	// Comment raised already, which can be deleted. Asking is whether the
+	// dock asks a y/n over it, which takes the keys and buttons from it.
+	Answer, Deletes, Asking bool
 }
 
 // choiceData is the choice of a question to answer, as the dock draws it.

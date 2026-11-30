@@ -10,7 +10,7 @@
 // While the page's composer is open, the page holds still: it neither swaps
 // in a stop nor follows the cursor, so what is typed is never wiped and the
 // block it is anchored to stays lit. It catches up once the composer is saved
-// or canceled.
+// or canceled, or while dbn, holding what was typed, asks whether to delete.
 (function () {
   var body = document.body;
   var main = document.getElementById("stop");
@@ -527,9 +527,11 @@
   var acting = Promise.resolve();
 
   // act takes an action, and place is where the hover button comments, for
-  // a Comment from it.
+  // a Comment from it. Saving sends what the composer holds, and so does
+  // deleting, which dbn keeps while it asks y/n, for the composer to open
+  // with again if the answer is no.
   function act(action, key, place) {
-    var text = action === "save" ? composerText() : undefined;
+    var text = action === "save" || action === "delete" ? composerText() : undefined;
     acting = acting
       .then(function () {
         return daemon.act(action, key, text, place);
@@ -537,7 +539,8 @@
       .then(function (acted) {
         status = acted.status !== undefined ? acted.status : "";
         showStatus();
-        // The composer was saved or canceled: the page catches up.
+        // The composer was saved or canceled, or dbn holds what it held
+        // while it asks y/n: the page catches up.
         if (drafting && acted.draft !== true) {
           drafting = false;
           redraw();

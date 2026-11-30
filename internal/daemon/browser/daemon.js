@@ -9,8 +9,8 @@ var daemon = (function () {
   var page = encodeURIComponent(body.getAttribute("data-page"));
 
   // act asks dbn to take an action from the shared list, named by its ID and
-  // the key that named it, with the text the composer sends in saving, or the
-  // place the hover button comments on, and gives what dbn answered: what to
+  // the key that named it, with the text the composer sends in saving or
+  // deleting, or the place the hover button comments on, and gives what dbn answered: what to
   // tell the Reviewer, any text to copy, and whether the composer is open.
   // An action dbn refuses because it closed the page's composer fails with
   // an error marked gone.

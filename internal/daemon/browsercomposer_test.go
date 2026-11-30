@@ -92,8 +92,41 @@ func TestThePageEditsAndDeletesTheCommentAtTheCursor(t *testing.T) {
 	}
 	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
 	pageWrites(t, server.URL, reviewID, page, present.Delete, "")
-	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 0 {
-		t.Errorf("expected the Comment deleted, got %+v", comments)
+	pageWrites(t, server.URL, reviewID, page, present.Confirm, "")
+	view := polledView(t, server.URL, reviewID)
+	if len(view.Comments) != 0 {
+		t.Errorf("expected the Comment deleted, got %+v", view.Comments)
+	}
+	if len(view.Drafts) != 0 {
+		t.Errorf("expected the composer closed once the Comment is deleted, got %+v", view.Drafts)
+	}
+}
+
+func TestDeletingACommentAsksFirst(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+	pageWrites(t, server.URL, reviewID, page, present.Save, "NOTE-kept")
+	pageWrites(t, server.URL, reviewID, page, present.Edit, "")
+
+	pageWrites(t, server.URL, reviewID, page, present.Delete, "NOTE-typed")
+
+	out := pageStop(t, server.URL, reviewID, page)
+	if asked := promptOf(out); asked != "Delete this Comment? (y/n)" {
+		t.Errorf("expected the dock to ask as the TUI does, got %q in:\n%s", asked, out)
+	}
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 1 {
+		t.Fatalf("expected the Comment kept until the y/n is answered, got %+v", comments)
+	}
+	pageWrites(t, server.URL, reviewID, page, present.Decline, "")
+	out = pageStop(t, server.URL, reviewID, page)
+	if !strings.Contains(out, "NOTE-typed</textarea>") || promptOf(out) != "" {
+		t.Errorf("expected the composer back, with what was typed, once the y/n is answered no, got:\n%s", out)
+	}
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 1 || comments[0].Note != "NOTE-kept" {
+		t.Errorf("expected the Comment kept as it was, got %+v", comments)
 	}
 }
 
