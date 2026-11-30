@@ -272,7 +272,7 @@
 {{- range .Excerpts}}{{template "excerpt" .}}{{end}}
 {{- range .Acknowledgements}}
 <section class="acknowledgement">
-<h2 class="file-header">Acknowledged: {{.Reason}}</h2>
+<h2 class="file-header{{if .Cursor}} cursor{{end}}" data-place="{{.Place}}">Acknowledged: {{.Reason}}</h2>
 <ul class="manifest">
 {{- range .Entries}}
 <li><span class="file">{{.File}}</span> <span class="dim">{{.Change}}{{if .Opaque}}, {{.Opaque}}{{else}}, {{.ChangedLines}} changed lines{{end}}</span></li>

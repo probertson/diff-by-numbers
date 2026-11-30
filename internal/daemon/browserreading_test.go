@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -110,6 +111,33 @@ func TestThePageCollapsesAnAcknowledgementBackToItsStop(t *testing.T) {
 	}
 	if ack := acknowledgementOn(t, stop(t, server.URL, reviewID)); strings.Contains(ack, "data-line=") {
 		t.Errorf("expected the collapsed Acknowledgement to show no code, got:\n%s", ack)
+	}
+}
+
+func TestThePageMarksTheCursorOnAnAcknowledgementsStop(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close) // after the stream closes: a cleanup, not a defer
+	reviewID := onAnAcknowledgedRewrite(t, server.URL)
+	pageActs(t, server.URL, reviewID, present.Expand)
+	events := follow(t, server.URL, reviewID)
+
+	pageActs(t, server.URL, reviewID, present.Up)
+
+	place := ""
+	for event := nextEventWithData(events); event.name != ""; event = nextEventWithData(events) {
+		var moved struct {
+			Place string `json:"place"`
+		}
+		if event.name == "cursor" && json.Unmarshal([]byte(event.data), &moved) == nil {
+			place = moved.Place
+		}
+	}
+	if place == "" {
+		t.Fatal("expected a cursor event naming the place of the Acknowledgement's stop")
+	}
+	ack := acknowledgementOn(t, stop(t, server.URL, reviewID))
+	if tag := openingTag(ack, `data-place="`+place+`"`); !strings.HasPrefix(tag, `<h2 class="file-header`) || !isTheCursors(tag) {
+		t.Errorf("expected the Acknowledgement's heading marked as the cursor's, at %q, got %q in:\n%s", place, tag, ack)
 	}
 }
 

@@ -400,6 +400,8 @@ h2 { font-size: 1rem; }
 .document pre .code-line { display: block; min-height: 1lh; }
 .stop .excerpt .row, .stop .excerpt .document :is([data-block], [data-place]) { transition: opacity 120ms ease-out; }
 .row.cursor, .document .cursor { background: var(--cursor-bg); }
+/* An Acknowledgement's stop is its heading, lit as a row is. */
+.acknowledgement .file-header.cursor { background: var(--cursor-bg); }
 
 /* Each new, edited or removed block marked as the TUI's gutter marks it. The
    sign is placed against the Document, not its block, so every sign stands in

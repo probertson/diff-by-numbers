@@ -173,7 +173,7 @@ func (d *Daemon) putHeld(view *ViewWire, reviewID string) {
 // as HeldCursorOf says of the cursor's row.
 func pagedAt(position int, line cursor.Row) CursorWire {
 	at := CursorWire{Step: position, Excerpt: -1}
-	if line.Ack >= 0 && line.Excerpt >= 0 {
+	if line.Ack >= 0 && (line.Excerpt >= 0 || line.Kind == cursor.Stop) {
 		at.Acknowledgement = line.Ack + 1
 	}
 	switch {
@@ -193,8 +193,9 @@ func pagedAt(position int, line cursor.Row) CursorWire {
 // Document as the pane does, so in a Document formatted the cursor is its
 // block, and in one shown as source its line; in code, and on a line of a
 // Document's code block, it is the line. A code block's fence, which the page
-// does not draw, is the block. An Acknowledgement's stop, which the page does
-// not draw, is in no Excerpt; its expanded code is drawn as the Step's own is.
+// does not draw, is the block. An Acknowledgement's stop, which the page draws
+// as its heading, is in no Excerpt; its expanded code is drawn as the Step's
+// own is.
 func HeldCursorOf(position int, c cursor.Cursor) (ReviewCursorWire, bool) {
 	if len(c.Rows()) == 0 {
 		return ReviewCursorWire{}, false

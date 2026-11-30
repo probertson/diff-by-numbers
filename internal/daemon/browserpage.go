@@ -220,8 +220,12 @@ type questionData struct {
 
 // acknowledgementData is an Acknowledgement: its manifest and, once expanded,
 // the code it stands in for, drawn as the Step's own Excerpts are. Comments
-// are those on it that sit on nothing drawn.
+// are those on it that sit on nothing drawn. Place is its stop's place on the
+// page (placeOfAcknowledgement), which its heading carries, and Cursor
+// whether the cursor rests there.
 type acknowledgementData struct {
+	Place    string
+	Cursor   bool
 	Reason   string
 	Entries  []AcknowledgedFileWire
 	Excerpts []excerptData
@@ -325,7 +329,7 @@ func newStopData(label string, view ViewWire, ctx pageContext) stopData {
 		isFollowing := func(e excerptData) bool { return e.following }
 		following := slices.ContainsFunc(step.Excerpts, isFollowing) ||
 			slices.ContainsFunc(step.Acknowledgements, func(a acknowledgementData) bool {
-				return slices.ContainsFunc(a.Excerpts, isFollowing)
+				return a.Cursor || slices.ContainsFunc(a.Excerpts, isFollowing)
 			})
 		return stopData{Key: fmt.Sprintf("step-%d", view.Position), Step: step, Following: following}
 	}
@@ -385,7 +389,10 @@ func newStepData(view ViewWire, ctx pageContext) *stepData {
 	}
 	data.Comments = unplaced(own, placed)
 	for i, ack := range step.Acknowledgements {
-		drawn := acknowledgementData{Reason: ack.Reason, Entries: ack.Entries}
+		place := placeOfAcknowledgement(view.Position, i+1)
+		drawn := acknowledgementData{
+			Place: place, Cursor: slices.Contains(ctx.lit, place), Reason: ack.Reason, Entries: ack.Entries,
+		}
 		for ei, excerpt := range ctx.expanded[i] {
 			drawn.Excerpts = append(drawn.Excerpts, newExcerptData(excerpt, byAck[i], placed, ctx.excerpt(view.Position, i+1, ei, excerpt)))
 		}

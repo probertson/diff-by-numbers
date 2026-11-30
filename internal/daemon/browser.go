@@ -176,10 +176,10 @@ func (s *ScreenWire) check() error {
 // the page reads it: a block of a Document Excerpt, or a line (a side and a
 // line number). Step is the review's position the cursor was reported at, so a
 // cursor left on one Step is never drawn on another. Acknowledgement is the
-// Acknowledgement whose expanded code the cursor is in, numbered from 1, or 0
-// for the Step's own Excerpts. Excerpt is the Excerpt it is in, among the
-// Step's own or that expansion's, or -1 for anywhere the page does not draw
-// (an Acknowledgement's stop).
+// Acknowledgement whose stop or expanded code the cursor is in, numbered from
+// 1, or 0 for the Step's own Excerpts. Excerpt is the Excerpt it is in, among
+// the Step's own or that expansion's, or -1 for an Acknowledgement's stop, or
+// anywhere else that is in no Excerpt.
 type CursorWire struct {
 	Step            int    `json:"step"`
 	Acknowledgement int    `json:"acknowledgement,omitempty"`
@@ -209,10 +209,12 @@ func (c *CursorWire) check() error {
 	return fmt.Errorf("no side %q", c.Side)
 }
 
-// place is where on the page the cursor is (placeOfBlock, placeOfLine), or ""
-// for anywhere the page does not draw.
+// place is where on the page the cursor is (placeOfBlock, placeOfLine,
+// placeOfAcknowledgement), or "" for anywhere the page does not draw.
 func (c CursorWire) place() string {
 	switch {
+	case c.Excerpt < 0 && c.Acknowledgement > 0:
+		return placeOfAcknowledgement(c.Step, c.Acknowledgement)
 	case c.Excerpt < 0:
 		return ""
 	case c.Block > 0:
@@ -234,6 +236,12 @@ func placeOfBlock(step, ack, excerpt, block int) string {
 
 func placeOfLine(step, ack, excerpt int, side string, line int) string {
 	return fmt.Sprintf("%s.%s%d", excerptPlace(step, ack, excerpt), side, line)
+}
+
+// placeOfAcknowledgement is the place of an Acknowledgement's stop (ack, from
+// 1), which the page draws as its heading.
+func placeOfAcknowledgement(step, ack int) string {
+	return fmt.Sprintf("%d.a%d", step, ack)
 }
 
 // excerptPlace names an Excerpt of a Step's page: one of the Step's own (ack
