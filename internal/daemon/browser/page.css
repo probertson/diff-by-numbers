@@ -336,11 +336,12 @@ h2 { font-size: 1rem; }
 .row.added .changed, .row.removed .changed { font-weight: 600; }
 .row.widened, .row.signpost { color: var(--dim); }
 .row.signpost { font-style: italic; }
-/* Long lines wrapped, when the Reviewer asks (page.js): each continuation
-   hangs under its line's code, as the TUI hangs it, by the line's indent
-   (--hang), rather than at the column's left edge. */
-.wrap-lines .row { white-space: pre-wrap; }
-.wrap-lines .row .text {
+/* Long lines wrapped, when the Reviewer asks (page.js), and otherwise the
+   cursor's line alone, as the TUI wraps it: each continuation hangs under its
+   line's code, as the TUI hangs it, by the line's indent (--hang), rather
+   than at the column's left edge. */
+.wrap-lines .row, .row.cursor { white-space: pre-wrap; }
+.wrap-lines .row .text, .row.cursor .text {
   min-width: 0;
   overflow-wrap: anywhere;
   padding-left: var(--hang, 0ch);

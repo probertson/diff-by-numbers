@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -163,5 +165,55 @@ func TestThePageFollowsAMoveTheTUIReports(t *testing.T) {
 			t.Fatal("expected the page to brighten the line the TUI's cursor moved to")
 		}
 		report(t, server.URL, reviewID, "/cursor", moved)
+	}
+}
+
+func TestAPageLoadedWrappingNamesWForItBeforeItFollowsTheReview(t *testing.T) {
+	_, _, ctx := onALongFile(t)
+	do(t, ctx, chromedp.KeyEvent("w"))
+	waitFor(t, ctx, `/wrap cursor line only/.test(document.querySelector(".dock").textContent)`)
+	// Loaded again with no change stream, which would have the stop fetched
+	// again on opening.
+	noStream := cdppage.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `window.EventSource = function () { return { addEventListener: function () {} }; };`,
+	}
+
+	do(t, ctx, func(ctx context.Context, target *chromedp.Target) (chromedp.Void, error) {
+		_, err := cdp.Call(ctx, target, cdppage.AddScriptToEvaluateOnNewDocument, noStream)
+		return chromedp.Void{}, err
+	}, chromedp.Reload())
+
+	waitFor(t, ctx, `document.body.classList.contains("wrap-lines")`)
+	waitFor(t, ctx, `/wrap cursor line only/.test(document.querySelector(".dock").textContent)`)
+}
+
+func TestWithoutWrapOnlyTheCursorsLineWraps(t *testing.T) {
+	server := pageServer(t)
+	ctx := inChrome(t)
+	long := strings.Repeat("word ", 400)
+	root := repoWithANewFile(t, "wide.txt", long+"\n"+long+"\n")
+	posted := postRound(t, server.URL, map[string]any{
+		"label":        "LABEL-the-review",
+		"brief":        map[string]any{"goal": "add the file", "background": "none yet"},
+		"repositories": []any{map[string]any{"root": root, "base": "main"}},
+		"steps": []any{map[string]any{
+			"name": "The file", "explanation": "all of it",
+			"excerpts": []any{map[string]any{
+				"repository": root, "file": "wide.txt", "side": "new", "first_line": 1, "last_line": 2,
+			}},
+		}},
+	})
+	httpPost(t, reviewURL(server.URL, posted.ReviewID)+"/advance")
+	do(t, ctx, chromedp.Navigate(server.URL+daemon.PagePath(posted.ReviewID)))
+	waitFor(t, ctx, `document.querySelector(".stop[data-keys]") !== null`)
+
+	do(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
+
+	waitFor(t, ctx, `document.querySelector('.row.cursor[data-line="2"]') !== null`)
+	height := func(line int) float64 {
+		return eval[float64](t, ctx, fmt.Sprintf(`document.querySelector('.row[data-line="%d"]').getBoundingClientRect().height`, line))
+	}
+	if cursor, other := height(2), height(1); cursor <= other*2 {
+		t.Errorf("expected the cursor's line wrapped and the other not, got heights %v and %v", cursor, other)
 	}
 }

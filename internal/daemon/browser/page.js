@@ -454,6 +454,11 @@
   }
 
   showWrap();
+  // dbn drew the stop naming w as for unwrapped lines, the choice being the
+  // page's own, so a page that wraps fetches it again for its keybar.
+  if (wrapping) {
+    redraw();
+  }
   drawDiagrams();
   dark.addEventListener("change", drawDiagrams);
   window.addEventListener("resize", layOut);
