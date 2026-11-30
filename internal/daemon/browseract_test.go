@@ -280,6 +280,25 @@ func TestTheActionRouteIsGuarded(t *testing.T) {
 	}
 }
 
+func TestAnActionTooLargeToReadIsRefused(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	reviewID := onTheEditedGuard(t, server.URL)
+	page := openPage(t, server.URL, reviewID)
+	pageWrites(t, server.URL, reviewID, page, present.Comment, "")
+
+	_, status := pageAct(t, server.URL, reviewID, daemon.ActionWire{
+		Action: present.Save, Page: page, Text: strings.Repeat("x", 2<<20),
+	})
+
+	if status != http.StatusRequestEntityTooLarge {
+		t.Errorf("expected an action over the limit refused as too large, got %d", status)
+	}
+	if comments := polledView(t, server.URL, reviewID).Comments; len(comments) != 0 {
+		t.Errorf("expected nothing raised, got %d Comments", len(comments))
+	}
+}
+
 func TestANewRoundLetsGoOfTheCursorAndReadingAidsHeld(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()

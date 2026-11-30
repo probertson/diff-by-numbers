@@ -167,13 +167,23 @@ func (d *Daemon) act(session *review.Session, action ActionWire) (ActedWire, err
 	return pageHandlers[action.Action](d, session, action)
 }
 
+// maxActionBytes is the most of an action the action route reads: far more
+// than any Comment's text, and little enough that no page can have dbn hold
+// much.
+const maxActionBytes = 1 << 20
+
 // serveAction is the page's action route: it reads the action, has act take
 // it, and answers what act says. An action of a composer dbn has closed is
 // answered as gone, which the page takes to let go of its draft.
 func (d *Daemon) serveAction(session *review.Session, w http.ResponseWriter, r *http.Request) {
 	var action ActionWire
-	if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
-		http.Error(w, "bad action: "+err.Error(), http.StatusBadRequest)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxActionBytes)).Decode(&action); err != nil {
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, "bad action: "+err.Error(), status)
 		return
 	}
 	acted, err := d.act(session, action)
