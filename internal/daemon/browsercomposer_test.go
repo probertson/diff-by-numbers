@@ -198,6 +198,26 @@ func TestThePageAnswersAndChangesAnAnswer(t *testing.T) {
 	}
 }
 
+func TestAnsweringFromTheChoiceGoesBackToIt(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	defer server.Close()
+	posted := postRound(t, server.URL, askingOnStep1(featureRepo(t), "QUESTION-first", "QUESTION-second"))
+	httpPost(t, reviewURL(server.URL, posted.ReviewID)+"/advance")
+	page := openPage(t, server.URL, posted.ReviewID)
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Answer, "")
+	pageWrites(t, server.URL, posted.ReviewID, page, present.AnswerChosen, "")
+
+	pageWrites(t, server.URL, posted.ReviewID, page, present.Save, "ANSWER-first")
+
+	out := pageStop(t, server.URL, posted.ReviewID, page)
+	if !strings.Contains(out, "Answer an Agent Question") || strings.Contains(out, "data-composer") {
+		t.Errorf("expected the choice of question shown again once the Answer is saved, got:\n%s", out)
+	}
+	if questions := polledView(t, server.URL, posted.ReviewID).Questions; questions[0].Answer != "ANSWER-first" {
+		t.Errorf("expected the first question answered, got %+v", questions)
+	}
+}
+
 func TestThePageWithdrawsACarriedOverQuestion(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()

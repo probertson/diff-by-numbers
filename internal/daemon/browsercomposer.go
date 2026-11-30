@@ -279,13 +279,26 @@ func (d *Daemon) reportDraft(session *review.Session, w http.ResponseWriter, r *
 }
 
 // openComposer opens a page's composer, which every window hears of, as
-// they would of a draft opened in a TUI.
+// they would of a draft opened in a TUI, leaving any choice the page was
+// making.
 func (d *Daemon) openComposer(session *review.Session, page string, opened *composer) ActedWire {
+	return d.openComposerOver(session, page, opened, false)
+}
+
+// openComposerOver opens a page's composer as openComposer does, or, with
+// overChoice, over the choice of question it was opened from, which the page
+// goes back to once the composer closes, as the TUI does.
+func (d *Daemon) openComposerOver(session *review.Session, page string, opened *composer, overChoice bool) ActedWire {
 	_ = d.locked(func() error {
 		opened.position = session.View().Position
 		return nil
 	})
-	d.windows.changePage(session.ReviewID(), page, func(held *window) { held.composer, held.choosing, held.reRaising = opened, nil, nil })
+	d.windows.changePage(session.ReviewID(), page, func(held *window) {
+		held.composer, held.reRaising = opened, nil
+		if !overChoice {
+			held.choosing = nil
+		}
+	})
 	d.changed(session.ReviewID())
 	return ActedWire{Draft: true}
 }
@@ -599,13 +612,14 @@ func (d *Daemon) choice(session *review.Session, page string) ([]QuestionWire, i
 	return here, min(held.choosing.at, max(len(here)-1, 0)), len(here) > 0
 }
 
-// answerChosen opens the composer on the question chosen.
+// answerChosen opens the composer on the question chosen, over the choice, so
+// the Reviewer goes on to the next question once it closes, as in the TUI.
 func answerChosen(d *Daemon, session *review.Session, action ActionWire) (ActedWire, error) {
 	here, at, ok := d.choice(session, action.Page)
 	if !ok {
 		return ActedWire{}, nil
 	}
-	return d.openComposer(session, action.Page, answering(here[at])), nil
+	return d.openComposerOver(session, action.Page, answering(here[at]), true), nil
 }
 
 // withdrawCarried asks whether to withdraw the question chosen, which only a
