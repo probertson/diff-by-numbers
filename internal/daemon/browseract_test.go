@@ -367,3 +367,21 @@ func TestThePageMarksEveryRowOfASelection(t *testing.T) {
 		}
 	}
 }
+
+// A Step the Reviewer has just come to shows its cursor at once, on the
+// Step's first stop, as the TUI does: the rest is dimmed before any move.
+func TestAStepJustComeToShowsTheCursorOnItsFirstStop(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+
+	out := stop(t, server.URL, reviewID)
+
+	if tag := openingTag(out, `data-side="new" data-line="1"`); !isTheCursors(tag) {
+		t.Errorf("expected the Step's first stop marked as the cursor's, got %q", tag)
+	}
+	if !strings.Contains(out, `class="stop following"`) {
+		t.Errorf("expected the rest of the Step dimmed around the cursor, got:\n%s", out)
+	}
+}
+

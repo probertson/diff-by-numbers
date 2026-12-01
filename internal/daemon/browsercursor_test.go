@@ -160,8 +160,9 @@ func TestACursorReportOnALineOfCodeMarksThatLine(t *testing.T) {
 }
 
 // A cursor the TUI reported on one Step means nothing on another, so the page
-// draws it only on the Step it was reported at.
-func TestACursorReportedOnAnotherStepMarksNothing(t *testing.T) {
+// draws it only on the Step it was reported at; on this Step the cursor is
+// where it starts, on the first stop.
+func TestACursorReportedOnAnotherStepIsNotDrawnHere(t *testing.T) {
 	server := httptest.NewServer(daemon.New().Handler())
 	defer server.Close()
 	reviewID := onTheEditedGuard(t, server.URL)
@@ -172,8 +173,8 @@ func TestACursorReportedOnAnotherStepMarksNothing(t *testing.T) {
 	if tag := openingTag(out, `data-side="new" data-line="2"`); isTheCursors(tag) {
 		t.Errorf("expected a cursor from another Step not drawn, got %q", tag)
 	}
-	if strings.Contains(out, "following") {
-		t.Errorf("expected nothing dimmed for a cursor from another Step, got:\n%s", out)
+	if tag := openingTag(out, `data-side="new" data-line="1"`); !isTheCursors(tag) {
+		t.Errorf("expected this Step's cursor on its first stop, got %q", tag)
 	}
 }
 

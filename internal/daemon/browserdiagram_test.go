@@ -314,7 +314,7 @@ func TestANewDiagramFileIsHeldInADiagramContainerWithItsSource(t *testing.T) {
 
 	out := stop(t, server.URL, reviewID)
 
-	container := regexp.MustCompile(`(?s)<div class="document"><figure class="diagram"[^>]*>(.*?)</figure>`).FindStringSubmatch(out)
+	container := regexp.MustCompile(`(?s)<div class="document"><figure class="diagram[^"]*"[^>]*>(.*?)</figure>`).FindStringSubmatch(out)
 	if container == nil {
 		t.Fatalf("expected the diagram file in a diagram container, got:\n%s", out)
 	}

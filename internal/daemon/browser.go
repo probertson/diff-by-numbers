@@ -402,8 +402,11 @@ func (d *Daemon) pageOf(session *review.Session, page string, wrapped bool) page
 	if place.cursor != nil {
 		ctx.lit = []string{place.cursor.place()}
 	}
-	// A selection is lit whole, as the TUI draws it.
-	if onStep && held.Selecting() {
+	// A selection is lit whole, as the TUI draws it, and on a Step no window
+	// has reported a cursor on yet, the cursor is shown where it is: on the
+	// Step's first stop.
+	reported := place.cursor != nil && place.cursor.Step == view.Position
+	if onStep && (held.Selecting() || !reported) {
 		ctx.lit = litPlaces(view.Position, held)
 	}
 	screen, ok := screenOf(view, place.screen)
