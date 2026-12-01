@@ -2387,6 +2387,10 @@ func (m model) inboxView() string {
 		}
 		b.WriteString(marker + label + "  " + dimSt.Render(inboxState(row.State)) + "\n")
 		b.WriteString("  " + dimSt.Render(inboxDetail(row, m.clock())) + "\n")
+		// The review's page, so it can be worked in the browser without being
+		// opened here first.
+		url := m.client.base + daemon.PagePath(row.ID)
+		b.WriteString("  " + hyperlink(url, dimSt.Render(url)) + "\n")
 	}
 	return b.String()
 }

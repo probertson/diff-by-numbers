@@ -534,3 +534,19 @@ func repoChanging(t *testing.T, file, before, after string) string {
 	os.WriteFile(filepath.Join(root, file), []byte(after), 0o644)
 	return root
 }
+
+// Each review in the Inbox gives the address of its page, as a link, so the
+// Reviewer can work it in the browser without opening it here first.
+func TestEachInboxRowGivesItsPagesAddress(t *testing.T) {
+	m := inboxModel(rows()...)
+	m.client = client{base: "http://127.0.0.1:7374"}
+
+	out := m.content()
+
+	for _, id := range []string{"a1", "b2", "c3"} {
+		url := "http://127.0.0.1:7374" + daemon.PagePath(id)
+		if !strings.Contains(out, hyperlink(url, url)) {
+			t.Errorf("expected review %s's row to link to %s, got:\n%s", id, url, out)
+		}
+	}
+}
