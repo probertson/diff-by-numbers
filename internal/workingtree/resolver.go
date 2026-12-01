@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/probertson/diff-by-numbers/internal/git"
 	"github.com/probertson/diff-by-numbers/internal/review"
@@ -25,12 +26,22 @@ type blobRef struct{ repository, rev, file string }
 // would be needless. A new round names new objects, so nothing ever needs
 // clearing for one.
 type Resolver struct {
-	files map[blobRef][]string // the lines of each file read, by the object read from
-	blobs map[blobRef]string   // each posted file's blob id, by its snapshot
+	files  map[blobRef][]string  // the lines of each file read, by the object read from
+	blobs  map[blobRef]string    // each posted file's blob id, by its snapshot
+	hashed map[string]hashOnDisk // each file's blob id on disk, by its path, as last hashed
+}
+
+// hashOnDisk is the blob id git would store for a file, and the file's size and
+// time of change when it was hashed: hashing shells out to git, so a file is
+// hashed again only once one of them moves.
+type hashOnDisk struct {
+	id      string
+	size    int64
+	changed time.Time
 }
 
 func NewResolver() *Resolver {
-	return &Resolver{files: map[blobRef][]string{}, blobs: map[blobRef]string{}}
+	return &Resolver{files: map[blobRef][]string{}, blobs: map[blobRef]string{}, hashed: map[string]hashOnDisk{}}
 }
 
 // Resolve reads the named range as the Round holds it. It refuses rather than
@@ -105,8 +116,28 @@ func (r *Resolver) ChangedOnDisk(repository, snapshot, file string) bool {
 		posted = id
 		r.blobs[ref] = id
 	}
-	current, err := git.HashFile(repository, file)
+	current, err := r.hashOnDisk(repository, file)
 	return err != nil || current != posted
+}
+
+// hashOnDisk is the blob id git would store for a file now. The view is built
+// on every poll and every action, so a file is hashed again only when its size
+// or time of change has moved since it was last hashed.
+func (r *Resolver) hashOnDisk(repository, file string) (string, error) {
+	path := filepath.Join(repository, file)
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if last, ok := r.hashed[path]; ok && last.size == info.Size() && last.changed.Equal(info.ModTime()) {
+		return last.id, nil
+	}
+	id, err := git.HashFile(repository, file)
+	if err != nil {
+		return "", err
+	}
+	r.hashed[path] = hashOnDisk{id: id, size: info.Size(), changed: info.ModTime()}
+	return id, nil
 }
 
 // linesInRange takes an Excerpt's range out of a file's lines, refusing one the

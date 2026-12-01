@@ -85,3 +85,24 @@ func TestADeletedFileHasChangedOnDisk(t *testing.T) {
 		t.Error("expected a file deleted since the snapshot to have changed on disk")
 	}
 }
+
+// A file is hashed again whenever it is touched, so an edit that keeps its
+// size is still seen, and one put back as it was posted no longer counts.
+func TestAnEditThatKeepsTheFilesSizeIsStillChangedOnDisk(t *testing.T) {
+	root, round := snapshotted(t, "src/fetch.ts", "one\ntwo\n")
+	resolver := workingtree.NewResolver()
+	tree := round.Snapshots[root]
+	resolver.ChangedOnDisk(root, tree, "src/fetch.ts")
+
+	writeFile(t, root, "src/fetch.ts", "ONE\ntwo\n")
+	edited := resolver.ChangedOnDisk(root, tree, "src/fetch.ts")
+	writeFile(t, root, "src/fetch.ts", "one\ntwo\n")
+	restored := resolver.ChangedOnDisk(root, tree, "src/fetch.ts")
+
+	if !edited {
+		t.Error("expected an edit of the same size to have changed on disk")
+	}
+	if restored {
+		t.Error("expected a file put back as it was posted not to have changed")
+	}
+}
