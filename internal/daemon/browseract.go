@@ -356,6 +356,7 @@ func noCodeStatus(c cursor.Cursor) string {
 // stop has nothing to move.
 func (d *Daemon) moveCursor(session *review.Session, move func(c *cursor.Cursor, session *review.Session) error) error {
 	var was, now ReviewCursorWire
+	var lit []string
 	var moved bool
 	err := d.locked(func() error {
 		view := toViewWire(session.View())
@@ -368,6 +369,7 @@ func (d *Daemon) moveCursor(session *review.Session, move func(c *cursor.Cursor,
 			return err
 		}
 		now, _ = HeldCursorOf(view.Position, c)
+		lit = litPlaces(view.Position, c)
 		moved = !sameCursor(was, now)
 		if moved {
 			d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = &now })
@@ -377,7 +379,7 @@ func (d *Daemon) moveCursor(session *review.Session, move func(c *cursor.Cursor,
 	if err != nil || !moved {
 		return err
 	}
-	d.pages.publish(session.ReviewID(), cursorEvent(now.CursorWire))
+	d.pages.publish(session.ReviewID(), cursorEvent(now.CursorWire, lit))
 	return nil
 }
 

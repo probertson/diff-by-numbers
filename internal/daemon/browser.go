@@ -62,14 +62,16 @@ type pageEvent struct {
 // data is its name.
 var redrawEvent = pageEvent{name: "redraw", data: "redraw"}
 
-// cursorEvent tells a page the TUI's cursor moved, and where to: the cursor as
-// the TUI reported it, and the place on the page it is at (CursorWire.place),
-// which the page's script brightens without fetching anything.
-func cursorEvent(cursor CursorWire) pageEvent {
+// cursorEvent tells a page the review's cursor moved, and where to: the cursor
+// as it now is, the place on the page it is at (CursorWire.place), and every
+// place lit with it, the whole of a selection, which the page's script
+// brightens without fetching anything.
+func cursorEvent(cursor CursorWire, lit []string) pageEvent {
 	data, _ := json.Marshal(struct {
 		CursorWire
-		Place string `json:"place"`
-	}{cursor, cursor.place()})
+		Place string   `json:"place"`
+		Lit   []string `json:"lit,omitempty"`
+	}{cursor, cursor.place(), lit})
 	return pageEvent{name: "cursor", data: string(data)}
 }
 

@@ -79,9 +79,10 @@
     window.scrollBy(0, by);
   }
 
-  // showCursor brightens what is at a place and dims the rest. A place on
-  // another stop, or none, is at nothing drawn.
-  function showCursor(place) {
+  // showCursor brightens what is at the places named, the whole of a
+  // selection, and dims the rest. A place on another stop, or none, is at
+  // nothing drawn.
+  function showCursor(places) {
     var stop = main.querySelector(".stop");
     if (!stop) {
       return;
@@ -89,7 +90,12 @@
     all(".cursor").forEach(function (el) {
       el.classList.remove("cursor");
     });
-    var targets = place ? all('[data-place~="' + place + '"]') : [];
+    var targets = [];
+    places.forEach(function (place) {
+      if (place !== "") {
+        targets = targets.concat(all('[data-place~="' + place + '"]'));
+      }
+    });
     targets.forEach(function (el) {
       el.classList.add("cursor");
     });
@@ -437,7 +443,7 @@
         // move reported while it was on its way may have overtaken; with the
         // composer open, it was drawn with what that is anchored to lit.
         if (moves !== seen && !drafting) {
-          showCursor(cursor.place);
+          showCursor(litBy(cursor));
         } else {
           reveal(all(".cursor"));
         }
@@ -729,6 +735,12 @@
     hideCommentHere();
   });
 
+  // litBy is every place a cursor event lights: the whole of a selection, or
+  // the cursor's own place.
+  function litBy(moved) {
+    return moved.lit !== undefined && moved.lit.length > 0 ? moved.lit : [moved.place];
+  }
+
   daemon.follow({
     redraw: redraw,
     // The cursor moved: brightened at once, and the stop fetched again for
@@ -737,7 +749,7 @@
       cursor = moved;
       moves++;
       if (!drafting) {
-        showCursor(cursor.place);
+        showCursor(litBy(cursor));
       }
       redraw();
     },

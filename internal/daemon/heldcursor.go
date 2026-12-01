@@ -137,7 +137,15 @@ func (d *Daemon) reportCursor(session *review.Session, w http.ResponseWriter, r 
 	d.acting.Lock()
 	defer d.acting.Unlock()
 	moves := d.places.move(session.ReviewID(), func(place *pagePlace) { place.cursor = &report })
-	d.pages.publish(session.ReviewID(), cursorEvent(report.CursorWire))
+	var lit []string
+	_ = d.locked(func() error {
+		view := toViewWire(session.View())
+		if held, ok := d.heldCursor(session, view); ok {
+			lit = litPlaces(view.Position, held)
+		}
+		return nil
+	})
+	d.pages.publish(session.ReviewID(), cursorEvent(report.CursorWire, lit))
 	answerMoves(w, moves)
 }
 

@@ -385,3 +385,21 @@ func TestAStepJustComeToShowsTheCursorOnItsFirstStop(t *testing.T) {
 	}
 }
 
+// A move that grows a selection tells the pages every row it now covers, so
+// they light the whole selection at once rather than only the cursor's row.
+func TestAMoveWhileSelectingTellsThePagesTheWholeSelection(t *testing.T) {
+	server := httptest.NewServer(daemon.New().Handler())
+	t.Cleanup(server.Close)
+	reviewID := onTheEditedGuard(t, server.URL)
+	pageActs(t, server.URL, reviewID, present.Down)
+	events := follow(t, server.URL, reviewID)
+
+	pageActs(t, server.URL, reviewID, present.ExtendDown)
+
+	event := nextEventWithData(events)
+	for _, place := range []string{`"1.0.old2"`, `"1.0.new2"`} {
+		if event.name != "cursor" || !strings.Contains(event.data, place) {
+			t.Errorf("expected the cursor event to name %s of the selection, got %+v", place, event)
+		}
+	}
+}
