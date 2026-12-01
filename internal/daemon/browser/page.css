@@ -13,6 +13,7 @@
   --removed: #a01010;
   --removed-bg: #fbe9e9;
   --edited: #8a6d00;
+  --code: #7a5f00;
   --comment: #b05a00;
   --warn: #af5f00;
   --cursor-bg: #e8f1f7;
@@ -36,6 +37,7 @@
     --removed: #ff8787;
     --removed-bg: #3a1e1e;
     --edited: #e5c07b;
+    --code: #e6c35c;
     --comment: #ffaf5f;
     --warn: #ffaf5f;
     --cursor-bg: #1f2b35;
@@ -471,6 +473,11 @@ h2 { font-size: 1rem; }
   color: var(--strong);
 }
 .document :is(del, ins) :is(strong, b, .bold) { color: inherit; }
+/* Inline code is yellow, as the TUI draws it, in the agent's prose and in a
+   Document, rendered or tracked; a code block keeps the prose's color, and
+   inline code an edit struck or added keeps the edit's. */
+:is(.explanation, .question-text, .document) :not(pre) > code, .document span.code { color: var(--code); }
+.document :is(del, ins) span.code { color: inherit; }
 
 /* A Mermaid diagram: its source until it is drawn, then the drawing, shrunk
    to fit the page and scrolling sideways past where its text stays legible
