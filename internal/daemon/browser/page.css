@@ -96,6 +96,9 @@ main {
   border-top: 1px solid var(--rule);
   font-family: var(--mono);
   font-size: 0.8125rem;
+  /* It grows with what is open in it, but never past the window. */
+  max-height: 90vh;
+  overflow-y: auto;
 }
 .dock .status { margin: 0 0 0.25rem; color: var(--warn); }
 /* A y/n, asked above the keybar as the TUI asks it. */
@@ -129,11 +132,14 @@ main {
   font-size: 0.875rem;
 }
 .composer-heading { margin: 0 0 0.25rem; color: var(--dim); font-family: var(--mono); font-size: 0.75rem; }
+/* What the composer is anchored to is quoted whole, however long: an Agent
+   Question has to be read to be answered. Past most of the window it scrolls
+   rather than push the text box out of sight. */
 .composer-quote {
   margin: 0 0 0.4rem;
   padding: 0.25rem 0.6rem;
-  max-height: 3.2em;
-  overflow: hidden;
+  max-height: 40vh;
+  overflow-y: auto;
   border-left: 3px solid var(--comment);
   color: var(--prose-fg);
   font-family: var(--prose);

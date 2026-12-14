@@ -140,3 +140,24 @@ func TestADraggedSelectionIsNotWhatACommentIsOn(t *testing.T) {
 		t.Errorf("expected the Comment on line 1, where the cursor is, got %+v", got)
 	}
 }
+
+// A long Agent Question is quoted whole above the Answer's text box: the dock
+// grows to show it, and only a question taller than the room left scrolls,
+// so nothing of it is cut off out of reach.
+func TestALongQuestionIsQuotedWholeAboveItsAnswer(t *testing.T) {
+	question := ""
+	for i := 1; i <= 8; i++ {
+		question += fmt.Sprintf("Line %d of a question long enough to need several lines to read. ", i)
+	}
+	_, _, ctx := onAReviewInChrome(t, func(baseURL string) string {
+		return onAStepExplained(t, baseURL, "all of it", question)
+	})
+
+	do(t, ctx, chromedp.KeyEvent("a"))
+	waitFor(t, ctx, composerFocused)
+
+	waitFor(t, ctx, `(function () {
+		var quote = document.querySelector(".composer-quote");
+		return quote !== null && quote.scrollHeight <= quote.clientHeight + 1;
+	})()`)
+}
